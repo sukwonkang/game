@@ -27,6 +27,7 @@
     } while (0)
 
 static constexpr float W = 1444.f, H = 900.f;  // logical resolution (letterboxed)
+static constexpr bool FULLSCREEN = true;
 
 // =====================================================================================
 //  Renderer: minimal Vulkan 2D coloured-quad batcher
@@ -42,7 +43,18 @@ public:
         if (!glfwInit()) { std::fprintf(stderr, "glfwInit failed\n"); std::exit(1); }
         if (!glfwVulkanSupported()) { std::fprintf(stderr, "Vulkan not supported by GLFW/driver\n"); std::exit(1); }
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        win = glfwCreateWindow((int)W, (int)H, "VkJumper", nullptr, nullptr);
+        GLFWmonitor* monitor = nullptr;
+        int windowWidth = (int)W, windowHeight = (int)H;
+        if (FULLSCREEN) {
+            monitor = glfwGetPrimaryMonitor();
+            if (!monitor) { std::fprintf(stderr, "No primary monitor found\n"); std::exit(1); }
+            const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+            if (!mode) { std::fprintf(stderr, "Could not get primary monitor video mode\n"); std::exit(1); }
+            windowWidth = mode->width;
+            windowHeight = mode->height;
+        }
+        win = glfwCreateWindow(windowWidth, windowHeight, "VkJumper", monitor, nullptr);
+        if (!win) { std::fprintf(stderr, "Could not create game window\n"); std::exit(1); }
         glfwSetWindowUserPointer(win, this);
         glfwSetFramebufferSizeCallback(win, [](GLFWwindow* w, int, int) {
             ((Renderer*)glfwGetWindowUserPointer(w))->resized = true;
