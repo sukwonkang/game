@@ -88,12 +88,12 @@ clean: CMakeFiles/shaders.dir/clean
 CMakeFiles/vkjumper.dir/all: CMakeFiles/shaders.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/vkjumper.dir/build.make CMakeFiles/vkjumper.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/vkjumper.dir/build.make CMakeFiles/vkjumper.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=3,4 "Built target vkjumper"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=3,4,5,6,7 "Built target vkjumper"
 .PHONY : CMakeFiles/vkjumper.dir/all
 
 # Build rule for subdir invocation for target.
 CMakeFiles/vkjumper.dir/rule: cmake_check_build_system
-	$(CMAKE_COMMAND) -E cmake_progress_start /home/ss/Downloads/game/vkjumper/build/CMakeFiles 4
+	$(CMAKE_COMMAND) -E cmake_progress_start /home/ss/Downloads/game/vkjumper/build/CMakeFiles 7
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CMakeFiles/vkjumper.dir/all
 	$(CMAKE_COMMAND) -E cmake_progress_start /home/ss/Downloads/game/vkjumper/build/CMakeFiles 0
 .PHONY : CMakeFiles/vkjumper.dir/rule
@@ -105,7 +105,7 @@ vkjumper: CMakeFiles/vkjumper.dir/rule
 # codegen rule for target.
 CMakeFiles/vkjumper.dir/codegen: CMakeFiles/shaders.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/vkjumper.dir/build.make CMakeFiles/vkjumper.dir/codegen
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=3,4 "Finished codegen for target vkjumper"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=3,4,5,6,7 "Finished codegen for target vkjumper"
 .PHONY : CMakeFiles/vkjumper.dir/codegen
 
 # clean rule for target.

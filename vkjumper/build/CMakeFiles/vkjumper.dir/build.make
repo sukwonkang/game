@@ -86,20 +86,69 @@ CMakeFiles/vkjumper.dir/src/main.cpp.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/vkjumper.dir/src/main.cpp.s"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/ss/Downloads/game/vkjumper/src/main.cpp -o CMakeFiles/vkjumper.dir/src/main.cpp.s
 
+CMakeFiles/vkjumper.dir/src/game.cpp.o: CMakeFiles/vkjumper.dir/flags.make
+CMakeFiles/vkjumper.dir/src/game.cpp.o: /home/ss/Downloads/game/vkjumper/src/game.cpp
+CMakeFiles/vkjumper.dir/src/game.cpp.o: CMakeFiles/vkjumper.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_2) "Building CXX object CMakeFiles/vkjumper.dir/src/game.cpp.o"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/vkjumper.dir/src/game.cpp.o -MF CMakeFiles/vkjumper.dir/src/game.cpp.o.d -o CMakeFiles/vkjumper.dir/src/game.cpp.o -c /home/ss/Downloads/game/vkjumper/src/game.cpp
+
+CMakeFiles/vkjumper.dir/src/game.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/vkjumper.dir/src/game.cpp.i"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /home/ss/Downloads/game/vkjumper/src/game.cpp > CMakeFiles/vkjumper.dir/src/game.cpp.i
+
+CMakeFiles/vkjumper.dir/src/game.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/vkjumper.dir/src/game.cpp.s"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/ss/Downloads/game/vkjumper/src/game.cpp -o CMakeFiles/vkjumper.dir/src/game.cpp.s
+
+CMakeFiles/vkjumper.dir/src/renderer.cpp.o: CMakeFiles/vkjumper.dir/flags.make
+CMakeFiles/vkjumper.dir/src/renderer.cpp.o: /home/ss/Downloads/game/vkjumper/src/renderer.cpp
+CMakeFiles/vkjumper.dir/src/renderer.cpp.o: CMakeFiles/vkjumper.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_3) "Building CXX object CMakeFiles/vkjumper.dir/src/renderer.cpp.o"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/vkjumper.dir/src/renderer.cpp.o -MF CMakeFiles/vkjumper.dir/src/renderer.cpp.o.d -o CMakeFiles/vkjumper.dir/src/renderer.cpp.o -c /home/ss/Downloads/game/vkjumper/src/renderer.cpp
+
+CMakeFiles/vkjumper.dir/src/renderer.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/vkjumper.dir/src/renderer.cpp.i"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /home/ss/Downloads/game/vkjumper/src/renderer.cpp > CMakeFiles/vkjumper.dir/src/renderer.cpp.i
+
+CMakeFiles/vkjumper.dir/src/renderer.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/vkjumper.dir/src/renderer.cpp.s"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/ss/Downloads/game/vkjumper/src/renderer.cpp -o CMakeFiles/vkjumper.dir/src/renderer.cpp.s
+
+CMakeFiles/vkjumper.dir/src/audio.cpp.o: CMakeFiles/vkjumper.dir/flags.make
+CMakeFiles/vkjumper.dir/src/audio.cpp.o: /home/ss/Downloads/game/vkjumper/src/audio.cpp
+CMakeFiles/vkjumper.dir/src/audio.cpp.o: CMakeFiles/vkjumper.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Building CXX object CMakeFiles/vkjumper.dir/src/audio.cpp.o"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/vkjumper.dir/src/audio.cpp.o -MF CMakeFiles/vkjumper.dir/src/audio.cpp.o.d -o CMakeFiles/vkjumper.dir/src/audio.cpp.o -c /home/ss/Downloads/game/vkjumper/src/audio.cpp
+
+CMakeFiles/vkjumper.dir/src/audio.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/vkjumper.dir/src/audio.cpp.i"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /home/ss/Downloads/game/vkjumper/src/audio.cpp > CMakeFiles/vkjumper.dir/src/audio.cpp.i
+
+CMakeFiles/vkjumper.dir/src/audio.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/vkjumper.dir/src/audio.cpp.s"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/ss/Downloads/game/vkjumper/src/audio.cpp -o CMakeFiles/vkjumper.dir/src/audio.cpp.s
+
 # Object files for target vkjumper
 vkjumper_OBJECTS = \
-"CMakeFiles/vkjumper.dir/src/main.cpp.o"
+"CMakeFiles/vkjumper.dir/src/main.cpp.o" \
+"CMakeFiles/vkjumper.dir/src/game.cpp.o" \
+"CMakeFiles/vkjumper.dir/src/renderer.cpp.o" \
+"CMakeFiles/vkjumper.dir/src/audio.cpp.o"
 
 # External object files for target vkjumper
 vkjumper_EXTERNAL_OBJECTS =
 
 vkjumper: CMakeFiles/vkjumper.dir/src/main.cpp.o
+vkjumper: CMakeFiles/vkjumper.dir/src/game.cpp.o
+vkjumper: CMakeFiles/vkjumper.dir/src/renderer.cpp.o
+vkjumper: CMakeFiles/vkjumper.dir/src/audio.cpp.o
 vkjumper: CMakeFiles/vkjumper.dir/build.make
 vkjumper: CMakeFiles/vkjumper.dir/compiler_depend.ts
 vkjumper: /usr/lib/x86_64-linux-gnu/libvulkan.so
 vkjumper: /usr/lib/x86_64-linux-gnu/libglfw.so.3.4
+vkjumper: /usr/lib/x86_64-linux-gnu/libopenal.so
 vkjumper: CMakeFiles/vkjumper.dir/link.txt
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_2) "Linking CXX executable vkjumper"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir=/home/ss/Downloads/game/vkjumper/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_5) "Linking CXX executable vkjumper"
 	$(CMAKE_COMMAND) -E cmake_link_script CMakeFiles/vkjumper.dir/link.txt --verbose=$(VERBOSE)
 	/usr/bin/cmake -E copy_directory /home/ss/Downloads/game/vkjumper/build/shaders /home/ss/Downloads/game/vkjumper/build/shaders
 

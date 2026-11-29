@@ -7,10 +7,16 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(Vulkan REQUIRED)
-find_package(glfw3 REQUIRED)
+find_package(glfw3 CONFIG REQUIRED)
+find_package(OpenAL REQUIRED)
 
-add_executable(vkjumper src/main.cpp)
-target_link_libraries(vkjumper PRIVATE Vulkan::Vulkan glfw)
+add_executable(vkjumper
+  src/main.cpp
+  src/game.cpp
+  src/renderer.cpp
+  src/audio.cpp
+)
+target_link_libraries(vkjumper PRIVATE Vulkan::Vulkan glfw OpenAL::OpenAL)
 
 # ---- shader compilation (glslc or glslangValidator) ----
 find_program(GLSLC glslc)

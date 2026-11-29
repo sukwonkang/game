@@ -1,0 +1,9 @@
+# ninja log v7
+2	201	1795871943915169769	shaders/quad.vert.spv	6276853dfda6736a
+2	201	1795871943915169769	/home/ss/Downloads/game/vkjumper/build-windows/shaders/quad.vert.spv	6276853dfda6736a
+1	206	1795871943920169831	shaders/quad.frag.spv	adec734da154fa1d
+1	206	1795871943920169831	/home/ss/Downloads/game/vkjumper/build-windows/shaders/quad.frag.spv	adec734da154fa1d
+206	580	1795871943928169931	CMakeFiles/vkjumper.dir/src/main.cpp.obj	63a4a07f94c8b412
+207	2506	1795871943929670169	CMakeFiles/vkjumper.dir/src/renderer.cpp.obj	baccaf36cecb30d5
+206	2760	1795871943929303634	CMakeFiles/vkjumper.dir/src/game.cpp.obj	e548345b0f1b0c97
+2760	2846	1795871946482201623	vkjumper.exe	b1c9a47e990f961c

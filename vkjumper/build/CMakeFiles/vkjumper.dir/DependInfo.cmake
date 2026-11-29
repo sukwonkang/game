@@ -8,7 +8,10 @@ set(CMAKE_DEPENDS_LANGUAGES
 
 # The set of dependency files which are needed:
 set(CMAKE_DEPENDS_DEPENDENCY_FILES
+  "/home/ss/Downloads/game/vkjumper/src/audio.cpp" "CMakeFiles/vkjumper.dir/src/audio.cpp.o" "gcc" "CMakeFiles/vkjumper.dir/src/audio.cpp.o.d"
+  "/home/ss/Downloads/game/vkjumper/src/game.cpp" "CMakeFiles/vkjumper.dir/src/game.cpp.o" "gcc" "CMakeFiles/vkjumper.dir/src/game.cpp.o.d"
   "/home/ss/Downloads/game/vkjumper/src/main.cpp" "CMakeFiles/vkjumper.dir/src/main.cpp.o" "gcc" "CMakeFiles/vkjumper.dir/src/main.cpp.o.d"
+  "/home/ss/Downloads/game/vkjumper/src/renderer.cpp" "CMakeFiles/vkjumper.dir/src/renderer.cpp.o" "gcc" "CMakeFiles/vkjumper.dir/src/renderer.cpp.o.d"
   "" "vkjumper" "gcc" "CMakeFiles/vkjumper.dir/link.d"
   )
 
