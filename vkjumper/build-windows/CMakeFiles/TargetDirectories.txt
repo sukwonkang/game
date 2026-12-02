@@ -1,4 +1,0 @@
-/home/ss/Downloads/game/vkjumper/build-windows/CMakeFiles/vkjumper.dir
-/home/ss/Downloads/game/vkjumper/build-windows/CMakeFiles/shaders.dir
-/home/ss/Downloads/game/vkjumper/build-windows/CMakeFiles/edit_cache.dir
-/home/ss/Downloads/game/vkjumper/build-windows/CMakeFiles/rebuild_cache.dir

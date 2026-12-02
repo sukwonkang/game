@@ -10,8 +10,17 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #define VK_CHECK(x)                                                                   \
     do {                                                                              \
@@ -23,8 +32,8 @@
     } while (0)
 
 static constexpr float W = LOGICAL_WIDTH, H = LOGICAL_HEIGHT;
-static constexpr bool FULLSCREEN = true;
-struct Vertex { float x, y; float r, g, b, a; };
+static constexpr bool FULLSCREEN = false;
+struct Vertex { float x, y; float r, g, b, a, effect; };
 
 class Renderer::Impl {
 public:
@@ -105,6 +114,8 @@ public:
 
         VkDeviceSize off = 0;
         vkCmdBindVertexBuffers(cb, 0, 1, &vb[frame], &off);
+        const std::array<float, 2> frameState{frameTime, shadersEnabled ? 1.f : 0.f};
+        vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(frameState), frameState.data());
         if (n) vkCmdDraw(cb, (uint32_t)n, 1, 0, 0);
         vkCmdEndRenderPass(cb);
         VK_CHECK(vkEndCommandBuffer(cb));
@@ -138,13 +149,20 @@ public:
     }
 
     // ---- drawing helpers (screen coords: 1280x720, origin top-left, y down) ---------
-    void quad(float x, float y, float w, float h, Color top, Color bot) {
+    void quad(float x, float y, float w, float h, Color top, Color bot, float effect = 0.f) {
         if (verts.size() + 6 > maxVerts) return;
         auto V = [&](float px, float py, Color c) {
-            return Vertex{px / W * 2.f - 1.f, py / H * 2.f - 1.f, c.r, c.g, c.b, c.a};
+            return Vertex{px / W * 2.f - 1.f, py / H * 2.f - 1.f, c.r, c.g, c.b, c.a, effect};
         };
         Vertex a = V(x, y, top), b = V(x + w, y, top), c = V(x + w, y + h, bot), d = V(x, y + h, bot);
         verts.insert(verts.end(), {a, b, c, a, c, d});
+    }
+    void background(Color top, Color bot, float time) {
+        frameTime = time;
+        quad(0, 0, W, H, top, bot, 1.f);
+    }
+    void setShadersEnabled(bool enabled) {
+        shadersEnabled = enabled;
     }
     void rect(float x, float y, float w, float h, Color c) { quad(x, y, w, h, c, c); }
 
@@ -197,6 +215,8 @@ private:
     size_t maxVerts = 6 * 14000;
     uint32_t frame = 0, imgIdx = 0;
     bool resized = false;
+    bool shadersEnabled = true;
+    float frameTime = 0.f;
     std::vector<Vertex> verts;
 
     void createInstance() {
@@ -399,7 +419,25 @@ private:
     }
 
     VkShaderModule loadShader(const std::string& name) {
-        auto dir = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "shaders";
+        std::filesystem::path executablePath;
+#ifdef _WIN32
+        std::vector<wchar_t> path(MAX_PATH);
+        for (;;) {
+            const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+            if (length == 0)
+                throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "GetModuleFileNameW");
+            if (length < path.size()) {
+                executablePath = std::filesystem::path(std::wstring(path.data(), length));
+                break;
+            }
+            if (path.size() >= 32768)
+                throw std::runtime_error("Executable path exceeds the Windows path limit");
+            path.resize(std::min(path.size() * 2, static_cast<size_t>(32768)));
+        }
+#else
+        executablePath = std::filesystem::read_symlink("/proc/self/exe");
+#endif
+        auto dir = executablePath.parent_path() / "shaders";
         auto code = readFile((dir / name).string());
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         ci.codeSize = code.size();
@@ -416,13 +454,14 @@ private:
         st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
 
         VkVertexInputBindingDescription bd{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription ad[2] = {
+        VkVertexInputAttributeDescription ad[3] = {
             {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, x)},
-            {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, r)}};
+            {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, r)},
+            {2, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, effect)}};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount = 1;
         vi.pVertexBindingDescriptions = &bd;
-        vi.vertexAttributeDescriptionCount = 2;
+        vi.vertexAttributeDescriptionCount = 3;
         vi.pVertexAttributeDescriptions = ad;
 
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -460,6 +499,11 @@ private:
         ds.pDynamicStates = dyn;
 
         VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        VkPushConstantRange pushRange{};
+        pushRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        pushRange.size = sizeof(float) * 2;
+        pli.pushConstantRangeCount = 1;
+        pli.pPushConstantRanges = &pushRange;
         VK_CHECK(vkCreatePipelineLayout(dev, &pli, nullptr, &pl));
 
         VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -567,6 +611,12 @@ bool Renderer::beginFrame() { return impl->beginFrame(); }
 void Renderer::endFrame(Color clear) { impl->endFrame(clear); }
 void Renderer::quad(float x, float y, float w, float h, Color top, Color bot) {
     impl->quad(x, y, w, h, top, bot);
+}
+void Renderer::background(Color top, Color bot, float time) {
+    impl->background(top, bot, time);
+}
+void Renderer::setShadersEnabled(bool enabled) {
+    impl->setShadersEnabled(enabled);
 }
 void Renderer::rect(float x, float y, float w, float h, Color color) {
     impl->rect(x, y, w, h, color);

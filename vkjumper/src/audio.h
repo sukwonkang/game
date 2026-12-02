@@ -30,6 +30,7 @@ enum class SoundEffect {
     SelectionOpen,
     SelectionCancel,
     LevelComplete,
+    SaberSlash,
     Count
 };
 

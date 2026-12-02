@@ -4,8 +4,8 @@
 
 #include <memory>
 
-inline constexpr float LOGICAL_WIDTH = 1444.f;
-inline constexpr float LOGICAL_HEIGHT = 900.f;
+inline constexpr float LOGICAL_WIDTH = 1366.f;
+inline constexpr float LOGICAL_HEIGHT = 768.f;
 
 struct Color {
     float r, g, b, a;
@@ -24,6 +24,8 @@ public:
     bool beginFrame();
     void endFrame(Color clear);
     void quad(float x, float y, float w, float h, Color top, Color bot);
+    void background(Color top, Color bot, float time);
+    void setShadersEnabled(bool enabled);
     void rect(float x, float y, float w, float h, Color c);
     void cleanup();
 

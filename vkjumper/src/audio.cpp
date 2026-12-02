@@ -7,7 +7,6 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <random>
 #include <vector>
 
 namespace {
@@ -51,7 +50,8 @@ constexpr std::array<SoundSpec, EFFECT_COUNT> SOUND_SPECS{{
     {600, 1000, 0.20f, 0.22f, 1},
     {480, 700, 0.10f, 0.16f, 0},
     {400, 260, 0.11f, 0.16f, 0},
-    {500, 1300, 0.55f, 0.28f, 1}
+    {500, 1300, 0.55f, 0.28f, 1},
+    {1350, 220, 0.18f, 0.26f, 3}
 }};
 
 std::vector<ALshort> makeSamples(const SoundSpec& spec) {
@@ -75,43 +75,52 @@ std::vector<ALshort> makeSamples(const SoundSpec& spec) {
     return samples;
 }
 
-std::vector<ALshort> makeMusicSamples(int level, std::mt19937& rng) {
-    const bool brightTheme = level <= 3;
-    const bool atmosphericTheme = level <= 6;
-    const std::array<int, 8> scale = brightTheme
-        ? std::array<int, 8>{0, 2, 4, 5, 7, 9, 11, 12}
-        : atmosphericTheme
-            ? std::array<int, 8>{0, 3, 5, 7, 10, 12, 15, 17}
-            : std::array<int, 8>{0, 2, 3, 5, 7, 8, 10, 12};
-    const std::array<int, 4> progression = brightTheme
-        ? std::array<int, 4>{0, 3, 4, 0}
-        : atmosphericTheme
-            ? std::array<int, 4>{0, 2, 4, 1}
-            : std::array<int, 4>{0, 5, 3, 4};
-    constexpr int scaleSize = 7;
-    std::uniform_int_distribution<int> tempo(brightTheme ? 100 : atmosphericTheme ? 108 : 120,
-                                             brightTheme ? 116 : atmosphericTheme ? 124 : 140);
-    std::uniform_int_distribution<int> rootChoice(0, 4);
-    std::uniform_int_distribution<int> noteStep(-2, 2);
-    std::uniform_int_distribution<int> octaveChoice(0, 3);
-    std::uniform_int_distribution<int> restChoice(0, 4);
-    constexpr std::array<float, 5> roots{146.83f, 164.81f, 174.61f, 196.f, 220.f};
-    const float bpm = static_cast<float>(tempo(rng));
+std::vector<ALshort> makeMusicSamples(int level, unsigned int variation) {
+    constexpr std::array<int, 8> scale{0, 2, 3, 5, 7, 8, 11, 12};
+    constexpr std::array<std::array<int, 3>, 8> progressionA{{
+        {{0, 2, 4}}, {{5, 0, 2}}, {{2, 4, 6}}, {{4, 6, 1}},
+        {{0, 2, 4}}, {{3, 5, 0}}, {{5, 0, 2}}, {{4, 6, 1}}
+    }};
+    constexpr std::array<std::array<int, 3>, 8> progressionB{{
+        {{0, 2, 4}}, {{5, 0, 2}}, {{3, 5, 0}}, {{4, 6, 1}},
+        {{5, 0, 2}}, {{3, 5, 0}}, {{2, 4, 6}}, {{4, 6, 1}}
+    }};
+    constexpr std::array<std::array<int, 8>, 4> melodyPatterns{{
+        {{0, -1, 2, 1, -1, 1, 2, -1}},
+        {{0, 2, -1, 1, 2, -1, 1, -1}},
+        {{2, -1, 1, 0, -1, 1, 2, 1}},
+        {{0, -1, 1, 2, -1, 2, 1, -1}}
+    }};
+    const auto& chordTones = variation % 2 == 0 ? progressionA : progressionB;
+    const float bpm = static_cast<float>(std::clamp(98 + level, 98, 108));
     const float beatDuration = 60.f / bpm;
-    constexpr int beatCount = 16;
+    constexpr int bars = 8;
+    constexpr int beatCount = bars * 4;
     const float duration = beatDuration * beatCount;
     const float halfBeat = beatDuration * 0.5f;
-    const float rootHz = roots[rootChoice(rng)];
+    constexpr float rootHz = 110.f;
+    constexpr std::array<int, 8> octavePattern{1, 1, 1, 1, 1, 1, 1, 1};
+    const float barDuration = beatDuration * 4.f;
+    std::array<std::array<float, 3>, bars> chordFrequencies{};
+    std::array<float, bars> bassRoots{}, bassFifths{};
     std::array<float, beatCount * 2> melodyFrequencies{};
-    std::array<bool, beatCount * 2> melodyEnabled{};
+    for (int bar = 0; bar < bars; bar++) {
+        for (int tone = 0; tone < 3; tone++) {
+            chordFrequencies[bar][tone] =
+                rootHz * std::pow(2.f, scale[chordTones[bar][tone]] / 12.f);
+        }
+        bassRoots[bar] = rootHz * 0.5f * std::pow(2.f, scale[chordTones[bar][0]] / 12.f);
+        bassFifths[bar] = rootHz * 0.5f * std::pow(2.f, scale[chordTones[bar][2]] / 12.f);
 
-    for (int step = 0; step < beatCount * 2; step++) {
-        const int beat = step / 2;
-        const int bar = beat / 4;
-        const int degree = std::clamp(progression[bar] + noteStep(rng), 0, scaleSize - 1);
-        const int octave = 1 + (octaveChoice(rng) == 0 ? 1 : 0);
-        melodyFrequencies[step] = rootHz * std::pow(2.f, (12.f * octave + scale[degree]) / 12.f);
-        melodyEnabled[step] = step % 8 == 0 || restChoice(rng) != 0;
+        for (int stepInBar = 0; stepInBar < 8; stepInBar++) {
+            const int step = bar * 8 + stepInBar;
+            const int pattern = static_cast<int>((bar + variation) % melodyPatterns.size());
+            const int tone = melodyPatterns[pattern][stepInBar];
+            if (tone >= 0) {
+                melodyFrequencies[step] = rootHz * std::pow(
+                    2.f, (12.f * octavePattern[stepInBar] + chordTones[bar][tone]) / 12.f);
+            }
+        }
     }
 
     const auto sampleCount = static_cast<std::size_t>(duration * SAMPLE_RATE);
@@ -123,31 +132,45 @@ std::vector<ALshort> makeMusicSamples(int level, std::mt19937& rng) {
         const int melodyStep = std::min(beatCount * 2 - 1, static_cast<int>(t / halfBeat));
         const float noteElapsed = t - melodyStep * halfBeat;
         const int bar = beat / 4;
-        const int bassDegree = (progression[bar] + ((beat % 4) >= 2 ? 4 : 0)) % scaleSize;
-        const float bassHz = rootHz * 0.5f * std::pow(2.f, scale[bassDegree] / 12.f);
+        const float bassHz = beat % 4 == 2 ? bassFifths[bar] : bassRoots[bar];
+        const float barElapsed = t - bar * barDuration;
+        const int pattern = static_cast<int>((bar + variation) % melodyPatterns.size());
 
         float value = 0.f;
-        if (melodyEnabled[melodyStep] && noteElapsed < halfBeat * 0.9f) {
-            const float envelope = std::min(1.f, noteElapsed * 75.f) * std::exp(-noteElapsed * 4.f);
+        if (melodyPatterns[pattern][melodyStep % 8] >= 0 && noteElapsed < halfBeat * 0.92f) {
+            const float attack = std::clamp(noteElapsed / 0.025f, 0.f, 1.f);
+            const float release = std::clamp((halfBeat * 0.92f - noteElapsed) / 0.18f, 0.f, 1.f);
+            const float envelope = attack * release *
+                                   (release * 0.35f + 0.65f) *
+                                   std::exp(-noteElapsed * 1.75f);
             const float phase = 2.f * PI * melodyFrequencies[melodyStep] * noteElapsed;
-            const float overtone = brightTheme ? 0.16f : atmosphericTheme ? 0.10f : 0.28f;
-            value += (std::sin(phase) * (1.f - overtone) + std::sin(phase * 2.f) * overtone) * envelope * 0.16f;
+            value += (std::sin(phase) * 0.9f + std::sin(phase * 2.f) * 0.1f) * envelope * 0.12f;
         }
 
-        const float bassEnvelope = std::min(1.f, beatElapsed * 55.f) * std::exp(-beatElapsed * 2.8f);
-        value += std::sin(2.f * PI * bassHz * beatElapsed) * bassEnvelope * 0.11f;
-
-        if (beat % 4 == 0 || beat % 4 == 2) {
-            const float kickFrequency = 82.f - 38.f * std::min(1.f, beatElapsed / 0.18f);
-            value += std::sin(2.f * PI * kickFrequency * beatElapsed) * std::exp(-beatElapsed * 19.f) * 0.12f;
+        const float chordAttack = std::clamp(barElapsed / 0.12f, 0.f, 1.f);
+        const float chordEnvelope = chordAttack * (0.92f + 0.08f * std::sin(2.f * PI * barElapsed / barDuration));
+        for (int tone = 0; tone < 3; tone++) {
+            const float phase = 2.f * PI * chordFrequencies[bar][tone] * t;
+            const float voice = std::sin(phase) * 0.78f + std::sin(phase * 2.f) * 0.22f;
+            value += voice * chordEnvelope * (tone == 0 ? 0.034f : 0.026f);
         }
-        if (beat % 4 == 1 || beat % 4 == 3)
-            value += std::sin(2.f * PI * 4200.f * beatElapsed) * std::exp(-beatElapsed * 38.f) * 0.018f;
 
-        const float fadeIn = std::min(1.f, t / 0.25f);
-        const float fadeOut = std::min(1.f, (duration - t) / 0.35f);
+        const float bassAttack = std::clamp(beatElapsed / 0.055f, 0.f, 1.f);
+        const float bassRelease = std::clamp((beatDuration - beatElapsed) / 0.12f, 0.f, 1.f);
+        const float bassEnvelope = bassAttack * bassRelease *
+                                   (0.45f + 0.55f * std::exp(-beatElapsed * 1.9f));
+        value += (std::sin(2.f * PI * bassHz * beatElapsed)
+                + 0.2f * std::sin(4.f * PI * bassHz * beatElapsed))
+               * bassEnvelope * 0.13f;
+
+        const float fadeIn = std::clamp(t / 0.8f, 0.f, 1.f);
+        const float fadeOut = std::clamp((duration - t) / 1.2f, 0.f, 1.f);
         value *= fadeIn * fadeOut;
-        samples[i] = static_cast<ALshort>(std::clamp(value, -1.f, 1.f) * 32767.f);
+        float deClickGain = 1.f;
+        if (t < 0.08f) deClickGain = t / 0.08f;
+        if (duration - t < 0.08f) deClickGain = std::min(deClickGain, (duration - t) / 0.08f);
+        const float safeValue = std::tanh(value * 0.92f);
+        samples[i] = static_cast<ALshort>(safeValue * deClickGain * 32767.f);
     }
     return samples;
 }
@@ -164,7 +187,7 @@ struct Audio::Impl {
     ALuint musicBuffer = 0;
     ALuint musicSource = 0;
     int musicLevel = 1;
-    std::mt19937 rng{std::random_device{}()};
+    unsigned int musicVariation = 0;
     bool ready = false;
     bool musicAvailable = false;
     float volume = 1.f;
@@ -252,7 +275,7 @@ bool Audio::init() {
     }
     alSourcei(impl->musicSource, AL_SOURCE_RELATIVE, AL_TRUE);
     alSourcef(impl->musicSource, AL_ROLLOFF_FACTOR, 0.f);
-    alSourcef(impl->musicSource, AL_GAIN, 0.65f);
+    alSourcef(impl->musicSource, AL_GAIN, 0.42f);
     if (alGetError() != AL_NO_ERROR) {
         std::fprintf(stderr, "Audio: could not configure the music source; sound is disabled.\n");
         impl->shutdown();
@@ -284,7 +307,7 @@ void Audio::startMusic(int level) {
     impl->musicLevel = std::max(1, level);
     if (!impl->ready || !impl->musicAvailable) return;
 
-    const auto samples = makeMusicSamples(impl->musicLevel, impl->rng);
+    const auto samples = makeMusicSamples(impl->musicLevel, impl->musicVariation++);
     ALuint nextBuffer = 0;
     alGenBuffers(1, &nextBuffer);
     if (alGetError() != AL_NO_ERROR) {

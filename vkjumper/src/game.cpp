@@ -2,9 +2,12 @@
 #include "audio.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <random>
+#include <string_view>
 #include <vector>
 
 static constexpr float W = LOGICAL_WIDTH, H = LOGICAL_HEIGHT;
@@ -32,15 +35,20 @@ static constexpr float BACKGROUND_PARALLAX_X = 0.14f;
 static constexpr float BACKGROUND_PARALLAX_Y = 0.10f;
 static constexpr float GHOST_LIFE_DURATION = 15.f;
 static constexpr float MAX_PLAYER_HEALTH = 100.f;
-static constexpr float JUMPER_DAMAGE_RATE = 34.f;
-static constexpr float HAZARD_DAMAGE_RATE = 26.f;
-static constexpr float SPIKE_DAMAGE_RATE = 55.f;
+static constexpr float JUMPER_DAMAGE_RATE = 40.f;
+static constexpr float HAZARD_DAMAGE_RATE = 30.f;
+static constexpr float SPIKE_DAMAGE_RATE = 62.f;
+static constexpr float SLOW_TIME_DURATION = 5.f;
+static constexpr float SLOW_TIME_SCALE = 0.25f;
+static constexpr bool SHOW_PREQUEL = false;
+static constexpr bool ENABLE_AIS = true;
 
-enum PType { P_NORMAL, P_CAR_PLATFORM, P_PRISON, P_BROKEN, P_SPRING, P_TELEPORT, P_ICE, P_CONVEYOR, P_BLINK, P_SPIKE, P_MOVING, P_CHECKPOINT, P_BRIDGE };
-enum PowerType { POWER_NONE, POWER_SHIELD, POWER_SPEED, POWER_JUMP, POWER_PARACHUTE };
+enum PType { P_NORMAL, P_CAR_PLATFORM, P_PRISON, P_BROKEN, P_SPRING, P_TELEPORT, P_ICE, P_CONVEYOR, P_BLINK, P_SPIKE, P_MOVING, P_CHECKPOINT, P_BRIDGE, P_TILTING };
+enum PowerType { POWER_NONE, POWER_SHIELD, POWER_SPEED, POWER_JUMP, POWER_PARACHUTE, POWER_HEALTH };
 
 struct Platform {
     float x = 0, y = 0, oldY = 0, w = 100;  // y = top surface
+    float tilt = 0, oldTilt = 0, tiltVelocity = 0;
     PType t = P_NORMAL;
     float baseX = 0, amp = 0, spd = 1, phase = 0;
     float dx = 0, carry = 0;
@@ -62,15 +70,21 @@ struct Actor {
 
 enum class JumperSpecies {
     STALKER, HOPPER, DASHER, SPITTER, BULWARK,
-    SKITTER, GLIDER, BLINKER, FROSTLING, ALPHA, WRAITH, TITAN
+    SKITTER, GLIDER, BLINKER, FROSTLING, ALPHA, WRAITH, TITAN, TOXIC, GALE
 };
+
+enum class RivalMode { HUNT, WINDUP, STRIKE, RECOVER };
 
 struct Jumper {
     Actor a;
     float delay = 0, stun = 0, seed = 0, abilityCooldown = 0, abilityTimer = 0, shotCooldown = 0;
-    int armor = 0;
+    float spawnX = 0, spawnY = 0, respawnTimer = 0;
+    float rivalTimer = 0, rivalCooldown = 0, rivalTargetX = 0, rivalTargetY = 0;
+    int armor = 0, spawnPlatform = -1, spawnArmor = 0;
+    int recoveryPlatform = -1, recoveryJumpsRemaining = 3;
     JumperSpecies species = JumperSpecies::STALKER;
-    bool guardian = false, dead = false;
+    RivalMode rivalMode = RivalMode::HUNT;
+    bool guardian = false, rival = false, rivalIntercept = false, dead = false, playerKilled = false;
 };
 
 struct Cloud {
@@ -100,7 +114,7 @@ struct Fireball {
     int direction = 1;
 };
 
-enum class EnemyProjectileType { FIRE, FROST };
+enum class EnemyProjectileType { FIRE, FROST, TOXIC, GUST };
 
 struct EnemyProjectile {
     float x = 0, y = 0, vx = 0, vy = 0, lifetime = 0;
@@ -131,7 +145,12 @@ static const BackgroundTheme& backgroundThemeForLevel(int level) {
 class Game::Impl {
 public:
     GLFWwindow* win = nullptr;
-    void init(GLFWwindow* w) { win = w; audio.init(); newGame(); }
+    void init(GLFWwindow* w) {
+        win = w;
+        audio.init();
+        newGame();
+        if (!SHOW_PREQUEL) openingMessageTimer = 7.f;
+    }
 
     void input() {
         auto K = [&](int k) { return glfwGetKey(win, k) == GLFW_PRESS; };
@@ -139,7 +158,7 @@ public:
         right = K(GLFW_KEY_D) || K(GLFW_KEY_RIGHT);
         bool j = K(GLFW_KEY_SPACE) || K(GLFW_KEY_W) || K(GLFW_KEY_UP);
         bool d = K(GLFW_KEY_S) || K(GLFW_KEY_DOWN);
-        bool r = K(GLFW_KEY_R), e = K(GLFW_KEY_ENTER), c = K(GLFW_KEY_C), f = K(GLFW_KEY_F), x = K(GLFW_KEY_X), g = K(GLFW_KEY_G), b = K(GLFW_KEY_B), h = K(GLFW_KEY_H), v = K(GLFW_KEY_V), y = K(GLFW_KEY_Y), t = K(GLFW_KEY_T), esc = K(GLFW_KEY_ESCAPE);
+        bool r = K(GLFW_KEY_R), e = K(GLFW_KEY_ENTER), c = K(GLFW_KEY_C), f = K(GLFW_KEY_F), x = K(GLFW_KEY_X), g = K(GLFW_KEY_G), b = K(GLFW_KEY_B), h = K(GLFW_KEY_H), v = K(GLFW_KEY_V), y = K(GLFW_KEY_Y), t = K(GLFW_KEY_T), z = K(GLFW_KEY_Z), esc = K(GLFW_KEY_ESCAPE);
         bool volumeDown = K(GLFW_KEY_MINUS) || K(GLFW_KEY_KP_SUBTRACT);
         bool volumeUp = K(GLFW_KEY_EQUAL) || K(GLFW_KEY_KP_ADD);
         int numberKeys = 0;
@@ -168,6 +187,10 @@ public:
             selectionCursorX = (static_cast<float>(cursorX) - offsetX) / scale;
             selectionCursorY = (static_cast<float>(cursorY) - offsetY) / scale;
         }
+        if (click && !selectionClickHeld && !platformSelectMode && !showPrologue &&
+            selectionCursorX >= SHADER_BUTTON_X && selectionCursorX <= SHADER_BUTTON_X + SHADER_BUTTON_W &&
+            selectionCursorY >= SHADER_BUTTON_Y && selectionCursorY <= SHADER_BUTTON_Y + SHADER_BUTTON_H)
+            shadersEnabled = !shadersEnabled;
         if (click && !platformSelectMode &&
             selectionCursorX >= VOLUME_SLIDER_X - 4.f && selectionCursorX <= VOLUME_SLIDER_X + VOLUME_SLIDER_W + 4.f &&
             selectionCursorY >= 44.f && selectionCursorY <= 72.f) {
@@ -186,11 +209,12 @@ public:
         if (v && !bridgeHeld) bridgeEdge = true;
         if (y && !rocketHeld) rocketEdge = true;
         if (t && !transformHeld) transformEdge = true;
+        if (z && !slowTimeHeld) slowTimeEdge = true;
         if (click && !selectionClickHeld) selectionClickEdge = true;
         if (esc && !escapeHeld) escapeEdge = true;
         if (volumeDown && !volumeDownHeld) volumeDownEdge = true;
         if (volumeUp && !volumeUpHeld) volumeUpEdge = true;
-        jumpHeld = j; downHeld = d; rHeld = r; enterHeld = e; carHeld = c; fireHeld = f; flamethrowerHeld = x; netHeld = g; catapultHeld = b; platformPullHeld = h; bridgeHeld = v; rocketHeld = y; transformHeld = t;
+        jumpHeld = j; downHeld = d; rHeld = r; enterHeld = e; carHeld = c; fireHeld = f; flamethrowerHeld = x; netHeld = g; catapultHeld = b; platformPullHeld = h; bridgeHeld = v; rocketHeld = y; transformHeld = t; slowTimeHeld = z;
         volumeDownHeld = volumeDown; volumeUpHeld = volumeUp;
         selectionClickHeld = click; escapeHeld = esc;
         if (escapeEdge && !platformSelectMode) glfwSetWindowShouldClose(win, GLFW_TRUE);
@@ -200,6 +224,20 @@ public:
         audio.updateMusic();
         if (volumeDownEdge || volumeUpEdge)
             audio.setVolume(audio.volume() + (volumeUpEdge ? 0.1f : 0.f) - (volumeDownEdge ? 0.1f : 0.f));
+        if (showPrologue) {
+            prologueTime += dt;
+            if (enterEdge || jumpEdge) {
+                if (prologuePage + 1 < 4) {
+                    prologuePage++;
+                } else {
+                    showPrologue = false;
+                    openingMessageTimer = 7.f;
+                    titleTimer = 9.f;
+                }
+            }
+            clearEdges();
+            return;
+        }
         if (levelCheatEdge > 0) {
             const int startingLevel = levelCheatEdge;
             newGame(startingLevel);
@@ -222,7 +260,20 @@ public:
             return;
         }
         time += dt;
+        if (!arrived) levelElapsedTime += dt;
+        if (slowTimeEdge && !slowTimeUsed && !arrived && !over) {
+            slowTimeUsed = true;
+            slowTimeTimer = SLOW_TIME_DURATION;
+        }
+        const float worldDt = dt * (slowTimeTimer > 0.f ? SLOW_TIME_SCALE : 1.f);
+        worldTime += worldDt;
+        slowTimeTimer = std::max(0.f, slowTimeTimer - dt);
+        saberSlashTimer = std::max(0.f, saberSlashTimer - dt);
+        saberSlashCooldown = std::max(0.f, saberSlashCooldown - dt);
         titleTimer -= dt;
+        openingMessageTimer = std::max(0.f, openingMessageTimer - dt);
+        exitMessageTimer = std::max(0.f, exitMessageTimer - dt);
+        rivalMessageTimer = std::max(0.f, rivalMessageTimer - dt);
         damageSoundTimer = std::max(0.f, damageSoundTimer - dt);
         levelFlash = std::max(0.f, levelFlash - dt);
         updateBloodParticles(dt);
@@ -231,29 +282,40 @@ public:
             clearEdges();
             return;
         }
-        if (rEdge && !arrived && !carRiding && !rocketRiding && !netActive && !catapultActive) loseLife();
         updatePowerupTimers(dt);
-        updatePlatforms(dt);
-        updatePulledPlatform(dt);
-        updateHazards(dt);
+        updatePlatforms(worldDt);
+        updatePulledPlatform(worldDt);
+        updateHazards(worldDt);
         bool wasInTransit = carRiding || rocketRiding || netActive || catapultActive;
         updatePlayer(dt);
         wasInTransit = wasInTransit || carRiding || rocketRiding || netActive || catapultActive;
         if (!over && !arrived) {
-            for (auto& j : jumpers) updateJumper(j, dt);
+            updateJumperRespawns(worldDt);
+            if (!wasInTransit) updateRivalEncounter(worldDt);
+            for (auto& j : jumpers) updateJumper(j, worldDt);
             jumpers.erase(std::remove_if(jumpers.begin(), jumpers.end(),
-                                         [](const Jumper& j) { return j.dead; }), jumpers.end());
+                                         [](const Jumper& j) { return j.dead && j.playerKilled; }), jumpers.end());
             updateFireball(dt);
-            updateEnemyProjectiles(dt, !wasInTransit);
+            updateEnemyProjectiles(worldDt, !wasInTransit);
             if (!wasInTransit && !over) {
+                if (rEdge && !arrived && jumping && !pl.grounded &&
+                    saberSlashCooldown <= 0.f)
+                    performSaberSlash();
                 collidePlayerJumpers(dt);
                 jumpers.erase(std::remove_if(jumpers.begin(), jumpers.end(),
-                                             [](const Jumper& j) { return j.dead; }), jumpers.end());
+                                             [](const Jumper& j) { return j.dead && j.playerKilled; }), jumpers.end());
                 collideHazards(dt);
                 updateCoins();
-                if (pl.grounded && pl.ground == 1) {  // reached the destination island
-                    arrived = true; arrivedTimer = 2.6f; bonus += 100 * level; invuln = 99.f;
-                    audio.play(SoundEffect::LevelComplete);
+                if (pl.grounded && pl.ground == 1) {
+                    if (levelObjectivesMet()) {
+                        arrived = true; arrivedTimer = 2.6f; bonus += 100 * level; invuln = 99.f;
+                        audio.play(SoundEffect::LevelComplete);
+                    } else if (!exitBlocked) {
+                        exitBlocked = true;
+                        exitMessageTimer = 3.f;
+                    }
+                } else {
+                    exitBlocked = false;
                 }
             }
         } else if (arrived) {
@@ -277,15 +339,17 @@ public:
     void updateTitle() {
         char buf[512];
         float prog = std::clamp(pl.x / plats[1].x, 0.f, 1.f) * 100.f;
-        if (over)
+        if (showPrologue)
+            std::snprintf(buf, sizeof buf, "VkJumper | Prologue %d/4 - press Enter or Space to continue", prologuePage + 1);
+        else if (over)
             std::snprintf(buf, sizeof buf, "VkJumper | GAME OVER - Score %d (reached level %d) | press ENTER to retry", score, level);
         else if (platformSelectMode)
             std::snprintf(buf, sizeof buf, "VkJumper | PAUSED - Click a platform to randomize its type | T or Esc to cancel");
         else if (arrived)
             std::snprintf(buf, sizeof buf, "VkJumper | DESTINATION REACHED! Level %d complete | Score %d", level, score);
         else
-            std::snprintf(buf, sizeof buf, "VkJumper | Level %d | Lives %d | Score %d | Journey %d%% | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s",
-                          level, lives, score, (int)prog, titleTimer > 0 ? featureText(level) : "Head right to the flag!",
+            std::snprintf(buf, sizeof buf, "VkJumper | Level %d | Lives %d | Score %d | Journey %d%% | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s",
+                          level, lives, score, (int)prog, titleTimer > 0 ? featureText(level) : "Meet both goals, then reach the flag",
                           carUsed ? "Space car used" : "Press C to summon the space car",
                           fireUsed ? "Fire shot used" : "Press F to fire once",
                           flamethrowerActive ? "Flamethrower active" : flamethrowerUsed ? "Flamethrower used" : "Press X for 4s flamethrower",
@@ -294,14 +358,20 @@ public:
                           platformPullUsed ? "Rope pull used" : "Press H to pull a platform",
                           bridgeUsed ? "Bridge used" : "Press V for temporary bridge",
                           rocketUsed ? "Rocket used" : "Press Y to ride a rocket",
-                          platformTypeChangeUsed ? "Platform type change used" : "Press T to choose a platform");
+                          platformTypeChangeUsed ? "Platform type change used" : "Press T to choose a platform",
+                          slowTimeUsed ? "Slow time used" : "Press Z to slow time once");
         glfwSetWindowTitle(win, buf);
     }
 
     // ------------------------------------------------------------------ drawing
     void draw(Renderer& R) {
+        R.setShadersEnabled(shadersEnabled);
+        if (showPrologue) {
+            drawPrologue(R);
+            return;
+        }
         const BackgroundTheme& theme = backgroundThemeForLevel(level);
-        R.quad(0, 0, W, H, theme.skyTop, theme.skyBottom);
+        R.background(theme.skyTop, theme.skyBottom, time);
         drawCelestialBackdrop(R, theme);
         drawBackgroundClouds(R, theme);
         drawDistantMountains(R, theme);
@@ -336,7 +406,10 @@ public:
         R.rect(gx + 2, gy - 100, 40 + std::sin(time * 5.f) * 3.f, 26, {1.f, 0.82f, 0.1f, 1});
 
         for (const Hazard& h : hazards) drawHazard(R, h);
-        for (auto& j : jumpers) drawJumper(R, j);
+        for (auto& j : jumpers) {
+            if (j.rival && j.rivalMode == RivalMode::WINDUP) drawRivalTarget(R, j);
+            drawJumper(R, j);
+        }
         for (const EnemyProjectile& projectile : enemyProjectiles) drawEnemyProjectile(R, projectile);
         if (carRiding) drawSpacecar(R);
         if (netActive) drawNetGrapple(R);
@@ -369,6 +442,9 @@ public:
         if (ly < H) R.quad(0, ly - 14, W, H - ly + 14, {1.f, 0.45f, 0.1f, 0.95f}, {0.8f, 0.1f, 0.05f, 1});
 
         drawHUD(R);
+        if (openingMessageTimer > 0) drawOpeningMessage(R);
+        if (exitMessageTimer > 0) drawExitLockedMessage(R);
+        if (rivalMessageTimer > 0) drawRivalMessage(R);
         if (over) {
             R.rect(0, 0, W, H, {0.6f, 0.05f, 0.05f, 0.45f});
             for (int i = 0; i < 5; i++) R.rect(W / 2 - 150 + i * 64, H / 2 - 20, 40, 40, {1, 1, 1, 0.9f});
@@ -380,9 +456,9 @@ public:
 
 private:
     Audio audio;
-    bool left = false, right = false, jumpHeld = false, downHeld = false, rHeld = false, enterHeld = false, carHeld = false, fireHeld = false, flamethrowerHeld = false, netHeld = false, catapultHeld = false, platformPullHeld = false, bridgeHeld = false, rocketHeld = false, transformHeld = false, selectionClickHeld = false, escapeHeld = false, volumeDownHeld = false, volumeUpHeld = false;
-    bool jumpEdge = false, downEdge = false, rEdge = false, enterEdge = false, carEdge = false, fireEdge = false, flamethrowerEdge = false, netEdge = false, catapultEdge = false, platformPullEdge = false, bridgeEdge = false, rocketEdge = false, transformEdge = false, selectionClickEdge = false, escapeEdge = false, volumeDownEdge = false, volumeUpEdge = false;
-    void clearEdges() { jumpEdge = downEdge = rEdge = enterEdge = carEdge = fireEdge = flamethrowerEdge = netEdge = catapultEdge = platformPullEdge = bridgeEdge = rocketEdge = transformEdge = selectionClickEdge = escapeEdge = volumeDownEdge = volumeUpEdge = false; levelCheatEdge = 0; }
+    bool left = false, right = false, jumpHeld = false, downHeld = false, rHeld = false, enterHeld = false, carHeld = false, fireHeld = false, flamethrowerHeld = false, netHeld = false, catapultHeld = false, platformPullHeld = false, bridgeHeld = false, rocketHeld = false, transformHeld = false, slowTimeHeld = false, selectionClickHeld = false, escapeHeld = false, volumeDownHeld = false, volumeUpHeld = false;
+    bool jumpEdge = false, downEdge = false, rEdge = false, enterEdge = false, carEdge = false, fireEdge = false, flamethrowerEdge = false, netEdge = false, catapultEdge = false, platformPullEdge = false, bridgeEdge = false, rocketEdge = false, transformEdge = false, slowTimeEdge = false, selectionClickEdge = false, escapeEdge = false, volumeDownEdge = false, volumeUpEdge = false;
+    void clearEdges() { jumpEdge = downEdge = rEdge = enterEdge = carEdge = fireEdge = flamethrowerEdge = netEdge = catapultEdge = platformPullEdge = bridgeEdge = rocketEdge = transformEdge = slowTimeEdge = selectionClickEdge = escapeEdge = volumeDownEdge = volumeUpEdge = false; levelCheatEdge = 0; }
 
     std::mt19937 rng{std::random_device{}()};
     float rf(float a, float b) { return a + (b - a) * (rng() / 4294967296.0f); }
@@ -402,10 +478,12 @@ private:
     float coyote = 0, jbuf = 0, invuln = 0, arrivedTimer = 0;
     float health = MAX_PLAYER_HEALTH, damageSoundTimer = 0;
     float shieldTimer = 0, speedTimer = 0, jumpTimer = 0, parachuteTimer = 0, slowTimer = 0;
+    float freezeTimer = 0, poisonTimer = 0, poisonTickTimer = 0;
     float carRideTime = 0, carStartX = 0, carStartY = 0, carTargetX = 0, carTargetY = 0;
     float rocketRideTime = 0, rocketStartX = 0, rocketStartY = 0, rocketTargetX = 0, rocketTargetY = 0;
     float ghostLifeTimer = 0, ghostX = 0, ghostY = 0;
     float fireX = 0, fireY = 0, fireTimer = 0, flamethrowerTimer = 0, flameShotCooldown = 0;
+    float saberSlashTimer = 0, saberSlashCooldown = 0;
     float footstepTimer = 0;
     float netStartX = 0, netStartY = 0, netRideTime = 0, netRideDuration = 0;
     float catapultStartX = 0, catapultStartY = 0, catapultRideTime = 0, catapultRideDuration = 0;
@@ -415,9 +493,16 @@ private:
     int checkpointPlatform = -1, carPlatformIndex = -1, rocketPlatformIndex = -1, prisonPlatformIndex = -1;
     float selectionCursorX = -1.f, selectionCursorY = -1.f;
     int numberKeysHeld = 0, levelCheatEdge = 0;
+    float prologueTime = 0, openingMessageTimer = 0, exitMessageTimer = 0;
+    float rivalAirHabit = 0.25f, rivalMessageTimer = 0, rivalSpawnTryTimer = 0;
+    int rivalEncounters = 0;
+    const char* rivalMessage = "";
+    int prologuePage = 0;
+    bool showPrologue = SHOW_PREQUEL;
     bool jumping = false, over = false, arrived = false, carUsed = false, carRiding = false, platformSelectMode = false;
     bool rocketUsed = false, rocketRiding = false;
     bool prisonGuardAlive = false, prisonerFreed = false;
+    bool rivalSpawnedThisLevel = false;
     bool fireUsed = false, fireActive = false;
     bool flamethrowerUsed = false, flamethrowerActive = false;
     bool netUsed = false, netActive = false;
@@ -425,25 +510,35 @@ private:
     bool platformPullUsed = false, platformPullActive = false;
     bool bridgeUsed = false;
     bool platformTypeChangeUsed = false;
-    float time = 0, titleTimer = 0, scroll = 0, levelFlash = 0;
+    bool slowTimeUsed = false;
+    bool shadersEnabled = true;
+    bool exitBlocked = false;
+    float time = 0, worldTime = 0, slowTimeTimer = 0, levelElapsedTime = 0;
+    float titleTimer = 0, scroll = 0, levelFlash = 0;
     int level = 1, lives = 3, score = 0, bonus = 0, totalCoins = 0;
+    int levelKills = 0, levelScoreStart = 0;
 
     static constexpr float VOLUME_SLIDER_X = 1030.f;
     static constexpr float VOLUME_SLIDER_W = 150.f;
+    static constexpr float SHADER_BUTTON_X = 1185.f;
+    static constexpr float SHADER_BUTTON_Y = 76.f;
+    static constexpr float SHADER_BUTTON_W = 112.f;
+    static constexpr float SHADER_BUTTON_H = 28.f;
     float SY(float wy) const { return H - (wy - camY); }
     float riseSpeed() const { return std::min(105.f, 28.f + 6.f * level); }
+    float incomingDamageScale() const { return 1.f + 0.025f * std::clamp(level - 1, 0, 12); }
 
     static const char* featureText(int lv) {
         switch (lv) {
-            case 1: return "Stalkers, Hoppers + Dashers | Moving platforms";
+            case 1: return "Prison escape | Coin trail + moving platforms";
             case 2: return "NEW: Fire Spitter | Checkpoints + springs";
             case 3: return "NEW: Armored Bulwark | Watch moving hazards";
             case 4: return "NEW: Skitter | Teleport platforms";
             case 5: return "NEW: Glider | Ice + double jump";
             case 6: return "NEW: Blinker | Conveyors";
-            case 7: return "NEW: Frostling | Blinking platforms";
+            case 7: return "NEW: Frostling + Toxic Jumper | Blinking platforms";
             case 8: return "NEW: Alpha | Spikes ahead";
-            case 9: return "NEW: Wraith | More moving platforms";
+            case 9: return "NEW: Wraith + Gale Jumper | More moving platforms";
             case 10: return "NEW: Titan | More of everything";
             default: return "All Jumper species return, in greater numbers!";
         }
@@ -451,6 +546,8 @@ private:
 
     void newGame(int startingLevel = 1) {
         level = 1; lives = 3; bonus = 0; score = 0; totalCoins = 0; over = false;
+        rivalAirHabit = 0.25f; rivalEncounters = 0; rivalMessageTimer = 0;
+        rivalSpawnTryTimer = 0; rivalSpawnedThisLevel = false; rivalMessage = "";
         carUsed = false; carRiding = false; carPlatformIndex = -1;
         rocketUsed = false; rocketRiding = false; rocketPlatformIndex = -1;
         ghostLifeTimer = 0;
@@ -461,29 +558,51 @@ private:
         platformPullUsed = false; platformPullActive = false; platformPullTarget = -1;
         bridgeUsed = false;
         platformTypeChangeUsed = false; platformSelectMode = false;
+        slowTimeUsed = false;
         bloodParticles.clear();
         loadLevel(std::clamp(startingLevel, 1, 10));
     }
 
-    int jumperTarget() const { return std::clamp(12 + 2 * std::clamp(level, 1, 10), 14, 32); }
+    int jumperTarget() const {
+        return 50 + 4 * (std::max(1, level) - 1);
+    }
+
+    int requiredKillCount() const { return ENABLE_AIS ? std::max(5, (jumperTarget() + 3) / 4) : 0; }
+    int requiredPointCount() const { return 800 + 200 * (std::clamp(level, 1, 12) - 1); }
+    int currentLevelPoints() const { return std::max(0, bonus - levelScoreStart); }
+    bool levelObjectivesMet() const {
+        return (!ENABLE_AIS || levelKills >= requiredKillCount()) &&
+               currentLevelPoints() >= requiredPointCount();
+    }
 
     // ------------------------------------------------------------------ level setup
     void loadLevel(int lv) {
         level = lv;
+        levelKills = 0;
+        levelScoreStart = bonus;
+        exitBlocked = false;
+        exitMessageTimer = 0.f;
+        slowTimeTimer = 0.f;
+        worldTime = 0.f;
+        levelElapsedTime = 0.f;
         audio.startMusic(level);
         arrived = false; invuln = 0; health = MAX_PLAYER_HEALTH; damageSoundTimer = 0;
+        rivalSpawnedThisLevel = false; rivalSpawnTryTimer = 0; rivalMessageTimer = 0;
         scroll = 0; titleTimer = 9.f; levelFlash = 1.f;
         carRiding = false; carPlatformIndex = -1;
         rocketRiding = false; rocketPlatformIndex = -1;
         fireActive = false; flameShots.clear();
         flamethrowerActive = false;
+        saberSlashTimer = saberSlashCooldown = 0.f;
         netActive = false; netTargetPlatform = -1;
         catapultActive = false; catapultTargetPlatform = -1;
         platformPullActive = false; platformPullTarget = -1;
         checkpointPlatform = -1;
         shieldTimer = speedTimer = jumpTimer = parachuteTimer = slowTimer = 0;
+        freezeTimer = poisonTimer = poisonTickTimer = 0;
         maxAirJumps = (lv >= 5) ? 1 : 0;
-        nSeg = (int)((std::min(16000.f, 5000.f + 1400.f * lv) - 2 * ISLAND_W) / SEG_W);
+        const float targetWorldWidth = lv == 1 ? 5000.f : std::min(16000.f, 5000.f + 1400.f * lv);
+        nSeg = (int)((targetWorldWidth - 2 * ISLAND_W) / SEG_W);
         worldW = 2 * ISLAND_W + nSeg * SEG_W;
         backdropWidth = W + (worldW - W) * BACKGROUND_PARALLAX_X;
         backdropHeight = H + (WH - H) * BACKGROUND_PARALLAX_Y;
@@ -526,7 +645,8 @@ private:
                 y -= rf(60.f, 105.f);
             }
         }
-        int prisonSeg = std::min(2, nSeg - 1), prisonRow = PER / 2;
+        int prisonSeg = level == 1 ? std::max(0, nSeg - 2) : std::min(2, nSeg - 1);
+        int prisonRow = PER / 2;
         prisonPlatformIndex = 2 + prisonSeg * PER + prisonRow;
         Platform& prison = plats[prisonPlatformIndex];
         float prisonY = prison.y;
@@ -535,7 +655,7 @@ private:
         prison.w = 280.f; prison.y = prison.oldY = prisonY;
         float prisonColumnX = ISLAND_W + prisonSeg * SEG_W;
         prison.x = prison.baseX = prisonColumnX + (SEG_W - prison.w) * 0.5f;
-        prisonGuardAlive = true; prisonerFreed = false;
+        prisonGuardAlive = ENABLE_AIS; prisonerFreed = false;
         hazards.clear();
         if (level >= 3) {
             for (int sg = 0; sg < nSeg; sg += 2) {
@@ -554,28 +674,24 @@ private:
         faceDir = 1;
         jumpers.clear();
         enemyProjectiles.clear();
-        const int jumperCount = jumperTarget();
-        const int startIslandEnemies = level == 1 ? 2 : 0;
-        const int worldJumperCount = jumperCount - startIslandEnemies;
-        std::vector<int> spawnSegments(nSeg);
-        for (int sg = 0; sg < nSeg; sg++) spawnSegments[sg] = sg;
-        while (static_cast<int>(spawnSegments.size()) < worldJumperCount)
-            spawnSegments.push_back(static_cast<int>(rng() % static_cast<unsigned>(nSeg)));
+        const int jumperCount = ENABLE_AIS ? jumperTarget() : 0;
+        const int worldJumperCount = jumperCount;
+        std::vector<int> spawnSegments;
+        spawnSegments.reserve(worldJumperCount);
+        for (int k = 0; k < worldJumperCount; k++)
+            spawnSegments.push_back(k % nSeg);
         std::shuffle(spawnSegments.begin(), spawnSegments.end(), rng);
         const int unlockedSpeciesCount = std::clamp(level + 2, 3, 12);
+        std::vector<JumperSpecies> availableSpecies;
+        availableSpecies.reserve(unlockedSpeciesCount + 2);
+        for (int k = 0; k < unlockedSpeciesCount; k++)
+            availableSpecies.push_back(static_cast<JumperSpecies>(k));
+        if (level >= 7) availableSpecies.push_back(JumperSpecies::TOXIC);
+        if (level >= 9) availableSpecies.push_back(JumperSpecies::GALE);
         std::vector<JumperSpecies> speciesPool;
         for (int k = 0; k < jumperCount; k++)
-            speciesPool.push_back(static_cast<JumperSpecies>(k % unlockedSpeciesCount));
-        std::shuffle(speciesPool.begin() + startIslandEnemies, speciesPool.end(), rng);
-        for (int k = 0; k < startIslandEnemies; k++) {
-            Jumper j;
-            j.seed = rf(0.f, 2.f * PI_F);
-            j.species = speciesPool[k];
-            j.a.x = k == 0 ? ISLAND_W - 28.f : 48.f;
-            j.a.y = SAFE_Y; j.a.grounded = true; j.a.ground = 0;
-            j.delay = k == 0 ? 0.7f : 1.8f;
-            jumpers.push_back(j);
-        }
+            speciesPool.push_back(availableSpecies[k % availableSpecies.size()]);
+        std::shuffle(speciesPool.begin(), speciesPool.end(), rng);
         std::vector<int> occupiedSpawnPlatforms;
         for (int k = 0; k < worldJumperCount; k++) {
             const int segment = spawnSegments[k];
@@ -600,7 +716,7 @@ private:
             const Platform& platform = plats[platformIndex];
             Jumper j;
             j.seed = rf(0.f, 2.f * PI_F);
-            j.species = speciesPool[k + startIslandEnemies];
+            j.species = speciesPool[k];
             if (j.species == JumperSpecies::BULWARK) {
                 j.a.w = 38.f; j.a.h = 48.f; j.armor = 1;
             } else if (j.species == JumperSpecies::SKITTER) {
@@ -609,17 +725,24 @@ private:
                 j.a.w = 36.f; j.a.h = 48.f; j.armor = 1;
             } else if (j.species == JumperSpecies::TITAN) {
                 j.a.w = 46.f; j.a.h = 56.f; j.armor = 2;
+            } else if (j.species == JumperSpecies::TOXIC) {
+                j.a.w = 34.f; j.a.h = 44.f;
+            } else if (j.species == JumperSpecies::GALE) {
+                j.a.w = 38.f; j.a.h = 44.f;
             }
             j.a.x = platform.x + rf(j.a.w * 0.5f, platform.w - j.a.w * 0.5f);
             j.a.y = platform.y; j.a.grounded = true; j.a.ground = platformIndex;
             j.delay = rf(0.f, 1.1f);
+            setJumperSpawnPoint(j);
             jumpers.push_back(j);
         }
-        Jumper guard;
-        guard.guardian = true;
-        guard.a.x = prison.x + prison.w * 0.5f;
-        guard.a.y = prison.y; guard.a.grounded = true; guard.a.ground = prisonPlatformIndex;
-        jumpers.push_back(guard);
+        if (ENABLE_AIS) {
+            Jumper guard;
+            guard.guardian = true;
+            guard.a.x = prison.x + prison.w * 0.5f;
+            guard.a.y = prison.y; guard.a.grounded = true; guard.a.ground = prisonPlatformIndex;
+            jumpers.push_back(guard);
+        }
         camX = std::clamp(pl.x - W * 0.42f, 0.f, worldW - W);
         camY = std::clamp(pl.y - 330.f, 0.f, WH - H);
     }
@@ -633,19 +756,27 @@ private:
         p.x = p.baseX = x0 + rf(0.f, SEG_W - p.w);
 
         std::vector<PType> avail;
-        if (level >= 2) avail.push_back(P_BROKEN);
-        if (level >= 2) avail.push_back(P_SPRING);
+        if (level >= 2 || (level == 1 && sg > 0)) avail.push_back(P_BROKEN);
+        if (level >= 2 || (level == 1 && sg > 0)) avail.push_back(P_SPRING);
         if (level >= 4) avail.push_back(P_TELEPORT);
         if (level >= 5) avail.push_back(P_ICE);
         if (level >= 6) avail.push_back(P_CONVEYOR);
         if (level >= 7) avail.push_back(P_BLINK);
         if (level >= 8) avail.push_back(P_SPIKE);
-        if (level >= 1) avail.push_back(P_MOVING);
+        if (level >= 2) avail.push_back(P_MOVING);
+        if (sg > 0) avail.push_back(P_TILTING);
 
         PType t = P_NORMAL;
-        if (!avail.empty() && rf(0, 1) < std::min(0.6f, 0.15f + 0.05f * level)) t = avail[rng() % avail.size()];
+        const float specialPlatformChance = level == 1 ? 0.12f : std::min(0.6f, 0.15f + 0.05f * level);
+        if (!avail.empty() && rf(0, 1) < specialPlatformChance) t = avail[rng() % avail.size()];
         int patternRow = (row + sg * 5) % PER;
-        if (level == 1 && (patternRow == 4 || patternRow == 15)) t = P_MOVING;
+        if (level == 1) {
+            const bool movingPlatformBeat =
+                (sg == 1 && patternRow == 15) ||
+                (sg == 3 && patternRow == 10) ||
+                (sg == nSeg - 2 && patternRow == 18);
+            if (movingPlatformBeat) t = P_MOVING;
+        }
         if (level == 2) {
             if (patternRow == 3) t = P_BROKEN;
             else if (patternRow == 10) t = P_SPRING;
@@ -674,8 +805,10 @@ private:
             default: break;
         }
         p.coin = (t != P_SPIKE && rf(0, 1) < 0.30f);
-        if (level >= 2 && t != P_SPIKE && t != P_BROKEN && rf(0, 1) < 0.055f) {
-            p.power = static_cast<PowerType>(1 + rng() % 4);
+        if (level == 1 && sg == 0) p.coin = row >= PER - 5;
+        const float powerupChance = level == 1 ? 0.035f : 0.055f;
+        if (t != P_SPIKE && t != P_BROKEN && rf(0, 1) < powerupChance) {
+            p.power = level == 1 ? POWER_HEALTH : static_cast<PowerType>(1 + rng() % 5);
             p.coin = false;
         }
     }
@@ -687,6 +820,16 @@ private:
         parachuteTimer = std::max(0.f, parachuteTimer - dt);
         ghostLifeTimer = std::max(0.f, ghostLifeTimer - dt);
         slowTimer = std::max(0.f, slowTimer - dt);
+        freezeTimer = std::max(0.f, freezeTimer - dt);
+        if (poisonTimer > 0.f) {
+            poisonTickTimer -= dt;
+            poisonTimer = std::max(0.f, poisonTimer - dt);
+            if (poisonTickTimer <= 0.f && poisonTimer > 0.f) {
+                poisonTickTimer = 0.72f;
+                applyPoisonDamage();
+            }
+            if (poisonTimer <= 0.f) poisonTickTimer = 0.f;
+        }
     }
 
     void updateGhost(float dt) {
@@ -701,7 +844,7 @@ private:
     void updateHazards(float dt) {
         float rise = riseSpeed();
         for (Hazard& h : hazards) {
-            h.x = h.baseX + std::sin(time * h.speed + h.phase) * h.amp;
+            h.x = h.baseX + std::sin(worldTime * h.speed + h.phase) * h.amp;
             h.y += rise * dt;
             if (h.y > WH + 60.f) h.y = 120.f + rf(0.f, 220.f);
         }
@@ -712,6 +855,7 @@ private:
         scroll += rise * dt;
         for (auto& p : plats) {
             p.oldY = p.y;
+            p.oldTilt = p.tilt;
             p.dx = 0;
             p.tcool -= dt; p.flash -= dt;
             if (p.t == P_BRIDGE) {
@@ -730,16 +874,21 @@ private:
             p.y += rise * dt;
             switch (p.t) {
                 case P_MOVING: {
-                    float nx = p.baseX + std::sin(time * p.spd + p.phase) * p.amp;
+                    float nx = p.baseX + std::sin(worldTime * p.spd + p.phase) * p.amp;
                     p.dx = nx - p.x; p.x = nx;
                 } break;
+                case P_TILTING:
+                    p.tiltVelocity += (-26.f * p.tilt - 10.f * p.tiltVelocity) * dt;
+                    p.tiltVelocity = std::clamp(p.tiltVelocity, -4.f, 4.f);
+                    p.tilt = std::clamp(p.tilt + p.tiltVelocity * dt, -0.48f, 0.48f);
+                    break;
                 case P_BROKEN:
                     if (p.state == 0) { if (p.stood) { p.state = 1; p.timer = 0.35f; } }
                     else if (p.state == 1) { p.timer -= dt; if (p.timer <= 0) { p.state = 2; p.timer = 0; p.solid = false; } }
                     else p.timer += dt;
                     break;
                 case P_BLINK: {
-                    float c = std::fmod(time + p.phase, 3.2f);
+                    float c = std::fmod(worldTime + p.phase, 3.2f);
                     p.solid = c < 2.2f;
                     p.alpha = p.solid ? ((c > 1.7f && std::fmod(c, 0.16f) < 0.08f) ? 0.45f : 1.f) : 0.15f;
                 } break;
@@ -761,11 +910,20 @@ private:
     }
 
     // ------------------------------------------------------------------ physics
+    float platformSurfaceY(const Platform& p, float x, bool previous = false) const {
+        if (p.t != P_TILTING) return previous ? p.oldY : p.y;
+        const float centerY = previous ? p.oldY : p.y;
+        const float angle = previous ? p.oldTilt : p.tilt;
+        return centerY + std::sin(angle) * (x - (p.x + p.w * 0.5f));
+    }
+
     void physics(Actor& a, float dt, bool& bounced) {
+        const bool wasGrounded = a.grounded;
+        const float previousX = a.x;
         if (a.grounded && a.ground >= 0) {
             const Platform& p = plats[a.ground];
             a.x += p.dx + p.carry * dt;
-            a.y = p.y;
+            a.y = platformSurfaceY(p, a.x);
         }
         float prevBottom = a.y;
         bool parachuteOpen = &a == &pl && parachuteTimer > 0 && a.vy < 0;
@@ -783,12 +941,25 @@ private:
             for (int i = 0; i < (int)plats.size(); i++) {
                 const Platform& p = plats[i];
                 if (!p.solid) continue;
-                if (a.x + a.w * 0.4f > p.x && a.x - a.w * 0.4f < p.x + p.w)
-                    if (prevBottom >= p.oldY - 1.f && a.y <= p.y && p.y > bt) { bt = p.y; bi = i; }
+                if (a.x + a.w * 0.4f > p.x && a.x - a.w * 0.4f < p.x + p.w) {
+                    const float oldSurface = platformSurfaceY(p, previousX, true);
+                    const float surface = platformSurfaceY(p, a.x);
+                    if (prevBottom >= oldSurface - 1.f && a.y <= surface && surface > bt) {
+                        bt = surface;
+                        bi = i;
+                    }
+                }
             }
             if (bi >= 0) {
                 a.y = bt; a.vy = 0; a.grounded = true; a.ground = bi;
                 plats[bi].stood = true;
+                if (!wasGrounded && &a == &pl && plats[bi].t == P_TILTING) {
+                    Platform& p = plats[bi];
+                    const float offset = std::clamp((a.x - (p.x + p.w * 0.5f)) / (p.w * 0.5f), -1.f, 1.f);
+                    p.tiltVelocity = std::clamp(p.tiltVelocity - offset * 4.f -
+                                                std::clamp(a.vx / 700.f, -1.f, 1.f) * 0.6f,
+                                                -4.f, 4.f);
+                }
                 if (plats[bi].t == P_SPRING) {
                     if (&a == &pl) audio.play(SoundEffect::Spring);
                     a.vy = SPRING_V * ((&a == &pl && jumpTimer > 0) ? 1.25f : 1.f);
@@ -883,21 +1054,22 @@ private:
         float speedScale = (speedTimer > 0 ? 1.45f : 1.f) * (slowTimer > 0 ? 0.62f : 1.f);
         float maxSpeed = P_SPEED * speedScale;
         float acc = pl.grounded ? (ice ? 320.f : 3400.f) : 2400.f;
-        pl.vx = approach(pl.vx, in * maxSpeed, acc * speedScale * dt);
+        if (freezeTimer > 0.f) pl.vx = 0.f;
+        else pl.vx = approach(pl.vx, in * maxSpeed, acc * speedScale * dt);
 
         if (pl.grounded) { coyote = 0.10f; airJumps = maxAirJumps; jumping = false; }
         else coyote -= dt;
-        if (jumpEdge) jbuf = 0.10f; else jbuf -= dt;
+        if (jumpEdge && freezeTimer <= 0.f) jbuf = 0.10f; else jbuf -= dt;
 
-        if (downEdge && pl.grounded) {
+        if (downEdge && pl.grounded && freezeTimer <= 0.f) {
             pl.drop = 0.25f; pl.grounded = false; pl.ground = -1; coyote = 0;
             audio.play(SoundEffect::Drop);
         }
-        if (jbuf > 0 && coyote > 0) {
+        if (freezeTimer <= 0.f && jbuf > 0 && coyote > 0) {
             pl.vy = JUMP_V * (jumpTimer > 0 ? 1.24f : 1.f); coyote = 0; jbuf = 0; jumping = true;
             pl.grounded = false; pl.ground = -1;
             audio.play(SoundEffect::Jump);
-        } else if (jumpEdge && coyote <= 0 && airJumps > 0) {
+        } else if (freezeTimer <= 0.f && jumpEdge && coyote <= 0 && airJumps > 0) {
             pl.vy = JUMP_V * (jumpTimer > 0 ? 1.24f : 0.92f); airJumps--; jumping = true;
             audio.play(SoundEffect::Jump);
         }
@@ -955,7 +1127,7 @@ private:
         int index = hoveredPlatformIndex();
         if (index < 0) return false;
         Platform& p = plats[index];
-        std::vector<PType> types{P_NORMAL, P_BROKEN, P_SPRING, P_ICE, P_CONVEYOR, P_BLINK, P_SPIKE, P_MOVING};
+        std::vector<PType> types{P_NORMAL, P_BROKEN, P_SPRING, P_ICE, P_CONVEYOR, P_BLINK, P_SPIKE, P_MOVING, P_TILTING};
         bool hasOtherTeleporter = false;
         for (int i = 2; i < static_cast<int>(plats.size()); i++)
             if (i != index && plats[i].t == P_TELEPORT && plats[i].solid) hasOtherTeleporter = true;
@@ -966,6 +1138,7 @@ private:
         p.t = types[rng() % types.size()];
         p.solid = true; p.stood = false;
         p.state = 0; p.timer = 0; p.tcool = 0; p.flash = 0; p.alpha = 1.f;
+        p.tilt = p.oldTilt = p.tiltVelocity = 0.f;
         p.carry = 0; p.amp = 0; p.spd = 1.f; p.phase = 0; p.dx = 0;
         switch (p.t) {
             case P_CONVEYOR: p.carry = (rf(0.f, 1.f) < 0.5f ? -1.f : 1.f) * rf(110.f, 170.f); break;
@@ -1282,7 +1455,10 @@ private:
                         bonus += 100;
                     } else {
                         j.dead = true;
+                        j.playerKilled = true;
+                        levelKills++;
                         bonus += 100;
+                        if (j.rival) announceRivalDefeat();
                     }
                     return true;
                 }
@@ -1330,7 +1506,7 @@ private:
             const bool expired = projectile.lifetime <= 0.f || projectile.x < 0.f ||
                 projectile.x > worldW || projectile.y < 0.f || projectile.y > WH;
             if (hitPlayer || expired) {
-                if (hitPlayer && canHitPlayer) applyEnemyProjectileDamage(projectile.type);
+                if (hitPlayer && canHitPlayer) applyEnemyProjectileDamage(projectile);
                 enemyProjectiles.erase(enemyProjectiles.begin() + static_cast<std::ptrdiff_t>(i));
             } else {
                 i++;
@@ -1352,7 +1528,80 @@ private:
         }
     }
 
+    void announceRivalDefeat() {
+        bonus += 900;
+        rivalMessage = "YOU BROKE ITS PATTERN";
+        rivalMessageTimer = 2.8f;
+    }
+
     // ------------------------------------------------------------------ jumper AI
+    void setJumperSpawnPoint(Jumper& j) {
+        j.spawnX = j.a.x;
+        j.spawnY = j.a.y;
+        j.spawnPlatform = j.a.ground;
+        j.spawnArmor = j.armor;
+    }
+
+    void updateJumperRespawns(float dt) {
+        for (Jumper& j : jumpers) {
+            if (!j.dead || j.playerKilled || j.guardian) continue;
+            j.respawnTimer -= dt;
+            if (j.respawnTimer <= 0.f) respawnJumper(j);
+        }
+    }
+
+    void respawnJumper(Jumper& j) {
+        int platformIndex = -1;
+        if (j.spawnPlatform >= 0 && j.spawnPlatform < static_cast<int>(plats.size()) &&
+            jumperCanUsePlatform(plats[j.spawnPlatform])) {
+            platformIndex = j.spawnPlatform;
+        } else {
+            float bestScore = std::numeric_limits<float>::max();
+            for (int i = 0; i < static_cast<int>(plats.size()); i++) {
+                const Platform& p = plats[i];
+                if (!jumperCanUsePlatform(p)) continue;
+                const float x = p.x + p.w * 0.5f;
+                float score = std::fabs(x - j.spawnX) + 0.55f * std::fabs(p.y - j.spawnY);
+                if (std::fabs(x - pl.x) < 300.f) score += 650.f;
+                if (score < bestScore) {
+                    bestScore = score;
+                    platformIndex = i;
+                }
+            }
+        }
+        if (platformIndex < 0) {
+            j.respawnTimer = 2.f;
+            return;
+        }
+
+        const Platform& p = plats[platformIndex];
+        j.a.x = std::clamp(j.spawnX, p.x + j.a.w * 0.5f, p.x + p.w - j.a.w * 0.5f);
+        j.a.y = p.y;
+        j.a.vx = j.a.vy = 0.f;
+        j.a.grounded = true;
+        j.a.ground = platformIndex;
+        j.a.drop = 0.f;
+        j.recoveryPlatform = -1;
+        j.recoveryJumpsRemaining = 3;
+        j.armor = j.spawnArmor;
+        j.delay = rf(1.f, 1.8f);
+        j.stun = j.abilityTimer = 0.f;
+        j.abilityCooldown = rf(0.7f, 1.4f);
+        j.shotCooldown = rf(0.8f, 1.5f);
+        j.rivalMode = RivalMode::HUNT;
+        j.rivalTimer = 0.f;
+        j.rivalCooldown = 1.2f;
+        j.rivalIntercept = false;
+        j.dead = false;
+        j.respawnTimer = 0.f;
+    }
+
+    void markJumperForRespawn(Jumper& j) {
+        if (j.dead) return;
+        j.dead = true;
+        j.respawnTimer = j.rival ? 7.f : rf(4.f, 7.f);
+    }
+
     bool jumperCanUsePlatform(const Platform& p) const {
         return p.solid && p.y > 40.f && p.y < WH - 320.f &&
             (p.t == P_NORMAL || p.t == P_SPRING || p.t == P_ICE ||
@@ -1369,6 +1618,245 @@ private:
         const float dx = pl.x - a.x;
         const float dy = (pl.y + pl.h * 0.5f) - (a.y + a.h * 0.5f);
         return dx * dx + dy * dy <= JUMPER_FOLLOW_DISTANCE * JUMPER_FOLLOW_DISTANCE;
+    }
+
+    bool updateJumperRecovery(Jumper& j, float dt) {
+        Actor& a = j.a;
+        if (a.grounded) {
+            j.recoveryPlatform = -1;
+            j.recoveryJumpsRemaining = 3;
+            return false;
+        }
+
+        const float playerPlatformY = pl.grounded && pl.ground >= 0 &&
+                                      pl.ground < static_cast<int>(plats.size())
+            ? plats[pl.ground].y : pl.y;
+        const bool belowPlayerPlatform = a.y + a.h < playerPlatformY - 12.f;
+        if (!belowPlayerPlatform && j.recoveryPlatform < 0) {
+            j.recoveryPlatform = -1;
+            return false;
+        }
+
+        if (j.recoveryPlatform < 0) {
+            if (a.vy > -30.f) return false;
+            int bestPlatform = -1;
+            float bestCost = std::numeric_limits<float>::max();
+            for (int i = 0; i < static_cast<int>(plats.size()); i++) {
+                const Platform& p = plats[i];
+                if (!jumperCanUsePlatform(p)) continue;
+                if (std::fabs(p.y - playerPlatformY) > 180.f || p.y <= a.y + 24.f) continue;
+                const float targetX = std::clamp(a.x, p.x + a.w * 0.5f, p.x + p.w - a.w * 0.5f);
+                const float horizontalGap = std::fabs(targetX - a.x);
+                const float verticalGap = p.y - a.y;
+                if (horizontalGap > 640.f || verticalGap > 900.f) continue;
+                const float cost = horizontalGap + std::fabs(p.y - playerPlatformY) * 0.75f
+                                 + verticalGap * 0.2f;
+                if (cost < bestCost) {
+                    bestCost = cost;
+                    bestPlatform = i;
+                }
+            }
+            if (bestPlatform < 0) return false;
+            j.recoveryPlatform = bestPlatform;
+        }
+
+        if (j.recoveryPlatform >= static_cast<int>(plats.size()) ||
+            !jumperCanUsePlatform(plats[j.recoveryPlatform])) {
+            j.recoveryPlatform = -1;
+            return false;
+        }
+
+        const Platform& target = plats[j.recoveryPlatform];
+        const float targetX = std::clamp(a.x, target.x + a.w * 0.5f,
+                                         target.x + target.w - a.w * 0.5f);
+        const float horizontalGap = std::fabs(targetX - a.x);
+        const float verticalGap = target.y - a.y;
+        if (std::fabs(target.y - playerPlatformY) > 180.f ||
+            horizontalGap > 850.f || verticalGap < -320.f || verticalGap > 1050.f) {
+            j.recoveryPlatform = -1;
+            return false;
+        }
+
+        const float desiredSpeed = std::clamp((targetX - a.x) * 1.8f, -440.f, 440.f);
+        a.vx = approach(a.vx, desiredSpeed, 1500.f * dt);
+        if (verticalGap > 24.f && a.vy <= 0.f && j.recoveryJumpsRemaining > 0) {
+            a.vy = JUMP_V * 1.35f;
+            j.recoveryJumpsRemaining--;
+        }
+
+        bool bounced = false;
+        jumperPhysics(j, dt, bounced);
+        return true;
+    }
+
+    void updateRivalEncounter(float dt) {
+        if (!ENABLE_AIS) return;
+        rivalSpawnTryTimer = std::max(0.f, rivalSpawnTryTimer - dt);
+        if (rivalSpawnedThisLevel || rivalSpawnTryTimer > 0.f) return;
+        const float goal = plats[1].x + plats[1].w * 0.5f;
+        const float progress = (pl.x - ISLAND_W) / std::max(1.f, goal - ISLAND_W * 2.f);
+        if (progress < 0.24f || progress > 0.92f) return;
+
+        int bestPlatform = -1;
+        float bestScore = 1e9f;
+        const float minX = pl.x + 180.f;
+        const float maxX = std::min(worldW - ISLAND_W, pl.x + W * 0.88f);
+        const float targetX = std::clamp(pl.x + W * 0.55f, minX, maxX);
+        for (int i = 2; i < static_cast<int>(plats.size()); i++) {
+            const Platform& p = plats[i];
+            const float x = p.x + p.w * 0.5f;
+            const float dy = std::fabs(p.y - pl.y);
+            if (!jumperCanUsePlatform(p) || x < minX || x > maxX || dy > H * 0.72f) continue;
+            const float score = std::fabs(x - targetX) + dy * 0.7f;
+            if (score < bestScore) {
+                bestScore = score;
+                bestPlatform = i;
+            }
+        }
+        if (bestPlatform < 0) {
+            rivalSpawnTryTimer = 1.5f;
+            return;
+        }
+
+        const Platform& platform = plats[bestPlatform];
+        Jumper rival;
+        rival.rival = true;
+        rival.species = JumperSpecies::WRAITH;
+        rival.seed = rf(0.f, 2.f * PI_F);
+        rival.armor = rivalEncounters >= 3 ? 2 : 1;
+        rival.a.w = 40.f;
+        rival.a.h = 50.f;
+        rival.a.x = platform.x + platform.w * 0.5f;
+        rival.a.y = platform.y;
+        rival.a.grounded = true;
+        rival.a.ground = bestPlatform;
+        setJumperSpawnPoint(rival);
+        rival.delay = 0.85f;
+        rival.rivalCooldown = 1.2f;
+        jumpers.push_back(rival);
+
+        rivalSpawnedThisLevel = true;
+        rivalEncounters++;
+        rivalMessage = rivalEncounters == 1 ? "THE PURSUER HAS FOUND YOU" : "THE PURSUER RETURNS";
+        rivalMessageTimer = 3.f;
+    }
+
+    void updateRival(Jumper& j, float dt) {
+        Actor& a = j.a;
+        bool bounced = false;
+        if (updateJumperRecovery(j, dt)) {
+            if (jumperHasDied(a)) markJumperForRespawn(j);
+            return;
+        }
+        if (j.delay > 0.f) {
+            j.delay -= dt;
+            a.vx = 0.f;
+            jumperPhysics(j, dt, bounced);
+            if (jumperHasDied(a)) markJumperForRespawn(j);
+            return;
+        }
+
+        const float dx = pl.x - a.x;
+        const float dy = pl.y - a.y;
+        const float distance = std::hypot(dx, dy);
+        if (distance < 720.f) {
+            const float airborne = (!pl.grounded && pl.vy > -500.f) ? 1.f : 0.f;
+            rivalAirHabit += (airborne - rivalAirHabit) * (1.f - std::exp(-0.22f * dt));
+        }
+        j.rivalCooldown = std::max(0.f, j.rivalCooldown - dt);
+
+        if (j.stun > 0.f) {
+            j.stun = std::max(0.f, j.stun - dt);
+            a.vx = approach(a.vx, 0.f, 1200.f * dt);
+            jumperPhysics(j, dt, bounced);
+            if (jumperHasDied(a)) markJumperForRespawn(j);
+            return;
+        }
+
+        switch (j.rivalMode) {
+            case RivalMode::HUNT: {
+                if (distance > 720.f) {
+                    a.vx = approach(a.vx, 0.f, 700.f * dt);
+                    break;
+                }
+                const float predictedX = pl.x + pl.vx * 0.18f;
+                const int dir = predictedX > a.x + 8.f ? 1 : predictedX < a.x - 8.f ? -1 : 0;
+                const float speed = std::min(300.f, 235.f + level * 6.f);
+                a.vx = approach(a.vx, dir * speed, 1800.f * dt);
+
+                const bool nearCeiling = a.y > WH - 240.f;
+                const bool playerBelow = pl.y < a.y - 60.f;
+                if (a.grounded) {
+                    if (playerBelow && (nearCeiling || std::fabs(dx) < 100.f)) {
+                        a.drop = 0.28f;
+                        a.grounded = false;
+                        a.ground = -1;
+                    } else if (!nearCeiling &&
+                               ((dir != 0 && !groundAhead(a.x + dir * (a.w * 0.5f + 10.f), a.y)) ||
+                                (pl.grounded && pl.y > a.y + 80.f &&
+                                 platformReachableUp(a, dir == 0 ? 1 : dir) &&
+                                 j.rivalCooldown <= 0.f))) {
+                        a.vy = JUMP_V * 1.08f;
+                        a.grounded = false;
+                        a.ground = -1;
+                        j.rivalCooldown = 1.25f;
+                    }
+                }
+
+                if (j.rivalCooldown <= 0.f && std::fabs(dx) < 390.f && std::fabs(dy) < 190.f) {
+                    j.rivalIntercept = rivalAirHabit >= 0.42f && pl.grounded;
+                    j.rivalTargetX = std::clamp(pl.x + pl.vx * 0.48f, a.x - 230.f, a.x + 230.f);
+                    j.rivalTargetY = pl.y;
+                    j.rivalMode = RivalMode::WINDUP;
+                    j.rivalTimer = j.rivalIntercept ? 0.62f : 0.52f;
+                }
+                break;
+            }
+            case RivalMode::WINDUP:
+                a.vx = approach(a.vx, 0.f, 850.f * dt);
+                j.rivalTimer -= dt;
+                if (j.rivalTimer <= 0.f) {
+                    const float attackDx = j.rivalTargetX - a.x;
+                    if (j.rivalIntercept) {
+                        a.vy = JUMP_V * 1.18f;
+                        a.grounded = false;
+                        a.ground = -1;
+                        a.vx = std::clamp(attackDx * 1.5f, -440.f, 440.f);
+                        j.rivalTimer = 0.72f;
+                    } else {
+                        const int dir = attackDx >= 0.f ? 1 : -1;
+                        if (a.grounded && !groundAhead(a.x + dir * (a.w * 0.5f + 10.f), a.y)) {
+                            a.vy = JUMP_V * 0.92f;
+                            a.grounded = false;
+                            a.ground = -1;
+                        }
+                        a.vx = dir * 520.f;
+                        j.rivalTimer = 0.42f;
+                    }
+                    j.rivalMode = RivalMode::STRIKE;
+                }
+                break;
+            case RivalMode::STRIKE:
+                j.rivalTimer -= dt;
+                if (j.rivalIntercept) {
+                    const float steer = std::clamp((j.rivalTargetX - a.x) * 1.25f, -440.f, 440.f);
+                    a.vx = approach(a.vx, steer, 600.f * dt);
+                }
+                if (j.rivalTimer <= 0.f || (j.rivalIntercept && a.grounded)) {
+                    j.rivalMode = RivalMode::RECOVER;
+                    j.rivalTimer = 0.82f;
+                    j.rivalCooldown = 2.1f;
+                    a.vx = approach(a.vx, 0.f, 900.f * dt);
+                }
+                break;
+            case RivalMode::RECOVER:
+                j.rivalTimer -= dt;
+                a.vx = approach(a.vx, 0.f, 1400.f * dt);
+                if (j.rivalTimer <= 0.f) j.rivalMode = RivalMode::HUNT;
+                break;
+        }
+        jumperPhysics(j, dt, bounced);
+        if (jumperHasDied(a)) markJumperForRespawn(j);
     }
 
     bool groundAhead(float x, float y) const {
@@ -1419,10 +1907,15 @@ private:
         const float x = a.x + direction * (a.w * 0.5f + 8.f);
         const float y = a.y + a.h * 0.58f;
         const float targetY = pl.y + pl.h * 0.5f;
-        const float flightTime = std::max(0.16f, std::fabs(dx) / 420.f);
+        const float speed = type == EnemyProjectileType::GUST ? 520.f :
+                            type == EnemyProjectileType::FROST ? 360.f :
+                            type == EnemyProjectileType::TOXIC ? 380.f : 420.f;
+        const float flightTime = std::max(0.16f, std::fabs(dx) / speed);
         const float vy = std::clamp((targetY - y) / flightTime, -300.f, 300.f);
-        enemyProjectiles.push_back({x, y, direction * 420.f, vy, 1.8f, type});
-        j.shotCooldown = type == EnemyProjectileType::FROST ? 2.5f : 2.1f;
+        enemyProjectiles.push_back({x, y, direction * speed, vy, 1.8f, type});
+        j.shotCooldown = type == EnemyProjectileType::FROST ? 2.5f :
+                         type == EnemyProjectileType::TOXIC ? 2.4f :
+                         type == EnemyProjectileType::GUST ? 2.2f : 2.1f;
     }
 
     void updateJumper(Jumper& j, float dt) {
@@ -1431,12 +1924,20 @@ private:
             updatePrisonGuard(j, dt);
             return;
         }
+        if (j.rival) {
+            updateRival(j, dt);
+            return;
+        }
         Actor& a = j.a;
         bool b = false;
+        if (updateJumperRecovery(j, dt)) {
+            if (jumperHasDied(a)) markJumperForRespawn(j);
+            return;
+        }
         if (j.delay > 0) {
             j.delay -= dt; a.vx = 0;
             jumperPhysics(j, dt, b);
-            if (jumperHasDied(a)) j.dead = true;
+            if (jumperHasDied(a)) markJumperForRespawn(j);
             return;
         }
         j.abilityCooldown = std::max(0.f, j.abilityCooldown - dt);
@@ -1468,17 +1969,21 @@ private:
                 blinkJumper(j, dx, 120.f, 3.f);
             else if (j.species == JumperSpecies::WRAITH && j.abilityCooldown <= 0.f)
                 blinkJumper(j, dx, 190.f, 4.f);
-            if ((j.species == JumperSpecies::SPITTER || j.species == JumperSpecies::ALPHA) &&
-                j.shotCooldown <= 0.f && std::fabs(dx) > 70.f)
-                shootJumperProjectile(j, dx, EnemyProjectileType::FIRE);
-            else if (j.species == JumperSpecies::FROSTLING && j.shotCooldown <= 0.f &&
-                     std::fabs(dx) > 70.f)
-                shootJumperProjectile(j, dx, EnemyProjectileType::FROST);
+            if (j.shotCooldown <= 0.f && std::fabs(dx) > 70.f) {
+                if (j.species == JumperSpecies::SPITTER || j.species == JumperSpecies::ALPHA)
+                    shootJumperProjectile(j, dx, EnemyProjectileType::FIRE);
+                else if (j.species == JumperSpecies::FROSTLING)
+                    shootJumperProjectile(j, dx, EnemyProjectileType::FROST);
+                else if (j.species == JumperSpecies::TOXIC)
+                    shootJumperProjectile(j, dx, EnemyProjectileType::TOXIC);
+                else if (j.species == JumperSpecies::GALE)
+                    shootJumperProjectile(j, dx, EnemyProjectileType::GUST);
+            }
             bool ice = a.grounded && a.ground >= 0 && plats[a.ground].t == P_ICE;
             const float dashMultiplier =
                 (j.species == JumperSpecies::DASHER || j.species == JumperSpecies::ALPHA) &&
                 j.abilityTimer > 0.f ? 1.8f : 1.f;
-            float target = dir * speed * dashMultiplier * (0.92f + 0.08f * std::sin(time + j.seed));
+            float target = dir * speed * dashMultiplier * (0.92f + 0.08f * std::sin(worldTime + j.seed));
             a.vx = approach(a.vx, target, (ice ? 300.f : 3000.f) * dt);
 
             if (a.grounded) {
@@ -1489,11 +1994,21 @@ private:
                     a.drop = 0.28f; a.grounded = false; a.ground = -1;
                 } else {
                     if (dir != 0 && !wantDown && !groundAhead(a.x + dir * (a.w * 0.5f + 8.f), a.y)) doJump = true;
-                    if (!doJump && pl.y > a.y + 30.f && platformReachableUp(a, dir == 0 ? 1 : dir)) doJump = true;
+                    if (!doJump && pl.grounded && pl.y > a.y + 80.f &&
+                        platformReachableUp(a, dir == 0 ? 1 : dir) &&
+                        j.abilityCooldown <= 0.f) {
+                        doJump = true;
+                        j.abilityCooldown = 1.2f;
+                    }
                     const bool hopperJump =
                         (j.species == JumperSpecies::HOPPER || j.species == JumperSpecies::ALPHA) &&
+                        pl.grounded && pl.y > a.y + 55.f &&
+                        platformReachableUp(a, dir == 0 ? 1 : dir) &&
                         std::fabs(dx) < 700.f;
-                    const bool titanJump = j.species == JumperSpecies::TITAN && std::fabs(dx) < 220.f;
+                    const bool titanJump = j.species == JumperSpecies::TITAN &&
+                        pl.grounded && pl.y > a.y + 75.f &&
+                        platformReachableUp(a, dir == 0 ? 1 : dir) &&
+                        std::fabs(dx) < 220.f;
                     if ((hopperJump || titanJump) && !wantDown && j.abilityCooldown <= 0.f) {
                         doJump = true;
                         j.abilityCooldown = titanJump ? 2.4f : 1.55f;
@@ -1507,7 +2022,7 @@ private:
             }
             jumperPhysics(j, dt, b);
         }
-        if (jumperHasDied(a)) j.dead = true;
+        if (jumperHasDied(a)) markJumperForRespawn(j);
     }
 
     void updatePrisonGuard(Jumper& j, float dt) {
@@ -1533,6 +2048,51 @@ private:
     }
 
     // ------------------------------------------------------------------ interactions
+    void performSaberSlash() {
+        constexpr float slashDuration = 0.24f;
+        saberSlashTimer = slashDuration;
+        saberSlashCooldown = 0.52f;
+        audio.play(SoundEffect::SaberSlash);
+
+        int targetIndex = -1;
+        float targetCost = std::numeric_limits<float>::max();
+        for (int i = 0; i < static_cast<int>(jumpers.size()); i++) {
+            const Jumper& j = jumpers[i];
+            if (j.dead || j.delay > 0.f || (j.guardian && !prisonGuardAlive)) continue;
+            const float forwardDistance = (j.a.x - pl.x) * faceDir;
+            const float verticalDistance =
+                std::fabs((j.a.y + j.a.h * 0.5f) - (pl.y + pl.h * 0.5f));
+            if (forwardDistance < -10.f || forwardDistance > 112.f || verticalDistance > 58.f)
+                continue;
+            const float cost = forwardDistance + verticalDistance * 0.7f;
+            if (cost < targetCost) {
+                targetCost = cost;
+                targetIndex = i;
+            }
+        }
+        if (targetIndex < 0) return;
+
+        Jumper& target = jumpers[targetIndex];
+        if (target.guardian) {
+            freePrisoner();
+            return;
+        }
+        if (target.armor > 0) {
+            target.armor--;
+            target.stun = 0.55f;
+            if (target.rival && target.armor == 0) {
+                rivalMessage = "ITS ARMOR IS CRACKED";
+                rivalMessageTimer = 1.8f;
+            }
+        } else {
+            target.dead = true;
+            target.playerKilled = true;
+            levelKills++;
+            if (target.rival) announceRivalDefeat();
+        }
+        bonus += 100;
+    }
+
     void collidePlayerJumpers(float dt) {
         for (auto& j : jumpers) {
             if (j.dead) continue;
@@ -1546,8 +2106,15 @@ private:
                 } else if (j.armor > 0) {
                     j.armor--;
                     j.stun = 0.35f;
+                    if (j.rival && j.armor == 0) {
+                        rivalMessage = "ITS ARMOR IS CRACKED";
+                        rivalMessageTimer = 1.8f;
+                    }
                 } else {
                     j.dead = true;
+                    j.playerKilled = true;
+                    levelKills++;
+                    if (j.rival) announceRivalDefeat();
                 }
                 audio.play(SoundEffect::Stomp);
                 pl.vy = 640.f; pl.grounded = false; pl.ground = -1; jumping = false;
@@ -1574,7 +2141,7 @@ private:
             hitPlayer();
             return true;
         }
-        health = std::max(0.f, health - damagePerSecond * dt);
+        health = std::max(0.f, health - damagePerSecond * incomingDamageScale() * dt);
         if (damageSoundTimer <= 0.f) {
             audio.play(SoundEffect::Damage);
             damageSoundTimer = 0.55f;
@@ -1587,15 +2154,42 @@ private:
         return true;
     }
 
-    void applyEnemyProjectileDamage(EnemyProjectileType type) {
+    void applyPoisonDamage() {
+        if (over || arrived || invuln > 0.f || shieldTimer > 0.f) return;
+        health = std::max(0.f, health - 3.f * incomingDamageScale());
+        if (damageSoundTimer <= 0.f) {
+            audio.play(SoundEffect::Damage);
+            damageSoundTimer = 0.55f;
+        }
+        spawnBloodBurst(health <= 0.f ? 12 : 4);
+        if (health <= 0.f) loseLife();
+    }
+
+    void applyEnemyProjectileDamage(const EnemyProjectile& projectile) {
         if (over || arrived || invuln > 0) return;
         if (shieldTimer > 0) {
             hitPlayer();
             return;
         }
-        const float damage = type == EnemyProjectileType::FROST ? 8.f : 12.f;
-        health = std::max(0.f, health - damage);
-        if (type == EnemyProjectileType::FROST) slowTimer = std::max(slowTimer, 1.6f);
+        const float damage = projectile.type == EnemyProjectileType::FROST ? 13.f :
+                             projectile.type == EnemyProjectileType::TOXIC ? 10.f :
+                             projectile.type == EnemyProjectileType::GUST ? 12.f : 16.f;
+        health = std::max(0.f, health - damage * incomingDamageScale());
+        if (projectile.type == EnemyProjectileType::FROST) {
+            freezeTimer = std::max(freezeTimer, 0.72f);
+            slowTimer = std::max(slowTimer, 1.6f);
+            jbuf = 0.f;
+        } else if (projectile.type == EnemyProjectileType::TOXIC) {
+            poisonTimer = std::max(poisonTimer, 4.f);
+            poisonTickTimer = std::max(poisonTickTimer, 0.72f);
+        } else if (projectile.type == EnemyProjectileType::GUST) {
+            const float direction = projectile.vx >= 0.f ? 1.f : -1.f;
+            pl.vx = direction * 640.f;
+            pl.vy = std::max(pl.vy, 270.f);
+            pl.grounded = false;
+            pl.ground = -1;
+            jbuf = 0.f;
+        }
         if (damageSoundTimer <= 0.f) {
             audio.play(SoundEffect::Damage);
             damageSoundTimer = 0.55f;
@@ -1625,7 +2219,7 @@ private:
         pl.x = p.x + p.w * 0.5f; pl.y = p.y; pl.vx = pl.vy = 0;
         pl.grounded = true; pl.ground = best; pl.drop = 0;
         health = MAX_PLAYER_HEALTH;
-        slowTimer = 0;
+        slowTimer = freezeTimer = poisonTimer = poisonTickTimer = 0;
     }
 
     void hitPlayer(bool ignoreInvulnerability = false) {
@@ -1725,6 +2319,7 @@ private:
                 else if (p.power == POWER_SPEED) speedTimer = std::max(speedTimer, 8.f);
                 else if (p.power == POWER_JUMP) jumpTimer = std::max(jumpTimer, 8.f);
                 else if (p.power == POWER_PARACHUTE) parachuteTimer = std::max(parachuteTimer, 8.f);
+                else if (p.power == POWER_HEALTH) health = std::min(MAX_PLAYER_HEALTH, health + 30.f);
                 p.power = POWER_NONE;
                 bonus += 50;
             }
@@ -1861,9 +2456,20 @@ private:
             case POWER_SHIELD: color = {0.25f, 0.85f, 1.f, 1}; break;
             case POWER_SPEED: color = {1.f, 0.52f, 0.12f, 1}; break;
             case POWER_PARACHUTE: color = {0.25f, 1.f, 0.55f, 1}; break;
+            case POWER_HEALTH: color = {1.f, 0.2f, 0.32f, 1.f}; break;
             default: color = {0.78f, 0.38f, 1.f, 1}; break;
         }
-        R.rect(cx - s, cy - s, s * 2, s * 2, color);
+        if (p.power == POWER_HEALTH) {
+            R.rect(cx - s, cy - s * 0.48f, s * 0.9f, s * 0.62f, color);
+            R.rect(cx + s * 0.1f, cy - s * 0.48f, s * 0.9f, s * 0.62f, color);
+            R.rect(cx - s, cy - s * 0.05f, s * 2.f, s * 0.7f, color);
+            R.rect(cx - s * 0.72f, cy + s * 0.48f, s * 1.44f, s * 0.38f, color);
+            R.rect(cx - s * 0.38f, cy + s * 0.82f, s * 0.76f, s * 0.3f, color);
+            R.rect(cx - s * 0.62f, cy - s * 0.42f, s * 0.32f, s * 0.22f, shine);
+            return;
+        } else {
+            R.rect(cx - s, cy - s, s * 2, s * 2, color);
+        }
         if (p.power == POWER_SPEED) {
             R.rect(cx - s * 0.55f, cy - 3, s * 1.1f, 2, shine);
             R.rect(cx - s * 0.35f, cy + 2, s * 0.9f, 2, shine);
@@ -1900,6 +2506,7 @@ private:
             case P_SPIKE: top = {0.90f, 0.20f, 0.20f, 1}; body = {0.35f, 0.10f, 0.12f, 1}; break;
             case P_CHECKPOINT: top = {1.00f, 0.88f, 0.28f, 1}; body = {0.46f, 0.34f, 0.12f, 1}; break;
             case P_BRIDGE: top = {0.35f, 0.92f, 1.f, 1}; body = {0.08f, 0.38f, 0.58f, 1}; break;
+            case P_TILTING: top = {1.00f, 0.72f, 0.24f, 1}; body = {0.55f, 0.25f, 0.10f, 1}; break;
             default: top = {0.40f, 0.72f, 1.00f, 1}; body = {0.20f, 0.30f, 0.62f, 1}; break;
         }
         if (p.fixed && p.t != P_CHECKPOINT && p.t != P_CAR_PLATFORM && p.t != P_PRISON) { top = {1.f, 0.85f, 0.25f, 1}; body = {0.45f, 0.35f, 0.15f, 1}; }
@@ -1914,6 +2521,21 @@ private:
         if (p.flash > 0 && p.t == P_TELEPORT) top = {1, 1, 1, 1};
         top.a = a; body.a = a;
         sx += jx; sy += jy;
+        if (p.t == P_TILTING) {
+            for (float x = 0; x < p.w; x += 10.f) {
+                const float segmentWidth = std::min(10.f, p.w - x);
+                const float segmentY = SY(platformSurfaceY(p, p.x + x + segmentWidth * 0.5f)) + jy;
+                R.rect(sx + x, segmentY, segmentWidth + 0.5f, 6.f, top);
+                R.rect(sx + x, segmentY + 6.f, segmentWidth + 0.5f, 12.f, body);
+                if (std::fmod(x, 30.f) < 10.f)
+                    R.rect(sx + x + segmentWidth * 0.5f - 2.f, segmentY + 8.f, 4.f, 4.f,
+                           {0.96f, 0.62f, 0.24f, a});
+            }
+            const float hingeY = SY(p.y) + 18.f + jy;
+            R.rect(sx + p.w * 0.5f - 4.f, hingeY, 8.f, 7.f, {0.30f, 0.17f, 0.12f, a});
+            R.rect(sx + p.w * 0.5f - 2.f, hingeY + 2.f, 4.f, 4.f, {1.f, 0.78f, 0.30f, a});
+            return;
+        }
         R.rect(sx, sy, p.w, 6, top);
         R.rect(sx, sy + 6, p.w, p.fixed ? 40.f : 12.f, body);
         switch (p.t) {
@@ -1998,6 +2620,15 @@ private:
             R.rect(sx - 8, sy - 7, 16, 14, {0.28f, 0.82f, 1.f, 0.95f});
             R.rect(sx - 4, sy - 4, 8, 8, {0.88f, 0.98f, 1.f, 1.f});
             R.rect(sx - 11, sy - 2, 22, 4, {0.55f, 0.92f, 1.f, 0.85f});
+        } else if (projectile.type == EnemyProjectileType::TOXIC) {
+            R.quad(sx - 8, sy - 8, 16, 16, {0.58f, 1.f, 0.12f, 0.95f},
+                   {0.12f, 0.58f, 0.12f, 0.95f});
+            R.rect(sx - 3, sy - 3, 6, 6, {0.9f, 1.f, 0.5f, 1.f});
+            R.rect(sx + 9, sy - 7, 4, 4, {0.65f, 1.f, 0.18f, 0.8f});
+        } else if (projectile.type == EnemyProjectileType::GUST) {
+            R.rect(sx - 12, sy - 2, 24, 4, {0.55f, 0.94f, 1.f, 0.8f});
+            R.rect(sx - 8, sy - 7, 15, 3, {0.82f, 1.f, 1.f, 0.95f});
+            R.rect(sx - 6, sy + 4, 15, 3, {0.38f, 0.77f, 0.94f, 0.9f});
         } else {
             const float flicker = 0.8f + 0.2f * std::sin(time * 30.f + projectile.x);
             R.rect(sx - 10, sy - 5, 20, 10, {0.92f, 0.14f, 0.03f, 0.9f});
@@ -2102,6 +2733,29 @@ private:
         R.rect(cx - 2, sy + 24, 4, 6 + 3 * flame, {1.f, 0.88f, 0.32f, flame});
     }
 
+    void drawRivalTarget(Renderer& R, const Jumper& j) const {
+        const float x = j.rivalTargetX - camX;
+        const float y = SY(j.rivalTargetY);
+        if (x < -40.f || x > W + 40.f || y < 40.f || y > H - 40.f) return;
+        const float pulse = 0.65f + 0.35f * std::sin(time * 18.f);
+        const Color warning{1.f, 0.18f, 0.34f, pulse};
+        R.rect(x - 15.f, y - 2.f, 30.f, 4.f, warning);
+        R.rect(x - 2.f, y - 15.f, 4.f, 30.f, warning);
+        R.rect(x - 7.f, y - 7.f, 14.f, 14.f, {0.08f, 0.025f, 0.1f, 0.9f});
+        R.rect(x - 3.f, y - 3.f, 6.f, 6.f, {1.f, 0.78f, 0.24f, pulse});
+    }
+
+    void drawRivalMessage(Renderer& R) const {
+        const float alpha = std::min(1.f, rivalMessageTimer);
+        const float x = W * 0.5f - 310.f, y = 105.f;
+        R.rect(x, y, 620.f, 72.f, {0.035f, 0.015f, 0.09f, 0.9f * alpha});
+        R.rect(x, y, 5.f, 72.f, {0.92f, 0.18f, 0.42f, alpha});
+        drawPrologueText(R, "THE PURSUER", x + 24.f, y + 11.f, 1.5f, 572.f, 20.f,
+                         {1.f, 0.55f, 0.7f, alpha});
+        drawPrologueText(R, rivalMessage, x + 24.f, y + 39.f, 1.7f, 572.f, 22.f,
+                         {0.9f, 0.93f, 1.f, alpha});
+    }
+
     void drawJumper(Renderer& R, const Jumper& j) {
         if (j.dead) return;
         if (j.guardian && !prisonGuardAlive) return;
@@ -2122,6 +2776,34 @@ private:
             R.rect(sx - 4, sy + a.h * 0.55f, a.w + 8, a.h * 0.45f, {0.55f, 0.55f, 0.6f, 1});
             R.rect(sx + 5, sy + a.h * 0.65f, 5, 5, {1, 1, 1, 1});
             R.rect(sx + a.w - 10, sy + a.h * 0.65f, 5, 5, {1, 1, 1, 1});
+            return;
+        }
+        if (j.rival) {
+            const float pulse = 0.7f + 0.3f * std::sin(time * 8.f + j.seed);
+            const Color aura{0.95f, 0.08f, 0.3f, 0.16f * pulse};
+            const Color armor{0.15f, 0.07f, 0.24f, alpha};
+            const Color bodyTop{0.42f, 0.13f, 0.62f, alpha};
+            const Color bodyBottom{0.12f, 0.035f, 0.24f, alpha};
+            R.rect(sx - 8.f, sy + 6.f, a.w + 16.f, a.h - 4.f, aura);
+            R.quad(sx, sy + 2.f, a.w, a.h - 2.f, bodyTop, bodyBottom);
+            R.rect(sx + 3.f, sy + 2.f, a.w - 6.f, 8.f, armor);
+            R.rect(sx + 7.f, sy - 5.f, a.w - 14.f, 11.f, armor);
+            R.rect(sx + 9.f, sy + 12.f, 7.f, 6.f, {1.f, 0.24f, 0.34f, pulse});
+            R.rect(sx + a.w - 16.f, sy + 12.f, 7.f, 6.f, {1.f, 0.24f, 0.34f, pulse});
+            R.rect(sx + 11.f, sy + 13.f, 3.f, 3.f, {1.f, 0.94f, 0.72f, alpha});
+            R.rect(sx + a.w - 14.f, sy + 13.f, 3.f, 3.f, {1.f, 0.94f, 0.72f, alpha});
+            R.rect(sx + a.w * 0.5f - 3.f, sy - 12.f, 6.f, 9.f,
+                   {0.98f, 0.64f, 0.22f, alpha});
+            if (j.armor > 0) {
+                for (int plate = 0; plate < j.armor; plate++)
+                    R.rect(sx + 7.f + plate * 13.f, sy + a.h - 7.f, 10.f, 4.f,
+                           {1.f, 0.68f, 0.2f, alpha});
+            }
+            if (j.rivalMode == RivalMode::WINDUP) {
+                R.rect(sx - 5.f, sy - 9.f, a.w + 10.f, 3.f, {1.f, 0.2f, 0.32f, pulse});
+            } else if (j.rivalMode == RivalMode::STRIKE) {
+                R.rect(sx - 12.f, sy + 20.f, a.w + 24.f, 4.f, {1.f, 0.3f, 0.16f, pulse});
+            }
             return;
         }
         Color top{0.95f, 0.25f, 0.30f, alpha};
@@ -2150,6 +2832,10 @@ private:
                 top = {0.82f, 0.76f, 1.f, alpha}; bottom = {0.38f, 0.3f, 0.7f, alpha}; break;
             case JumperSpecies::TITAN:
                 top = {0.56f, 0.32f, 0.72f, alpha}; bottom = {0.22f, 0.12f, 0.38f, alpha}; break;
+            case JumperSpecies::TOXIC:
+                top = {0.55f, 0.92f, 0.15f, alpha}; bottom = {0.16f, 0.47f, 0.12f, alpha}; break;
+            case JumperSpecies::GALE:
+                top = {0.66f, 0.94f, 1.f, alpha}; bottom = {0.18f, 0.53f, 0.75f, alpha}; break;
         }
         R.quad(sx, sy, a.w, a.h, top, bottom);
         R.rect(sx + 2, sy - 6, 6, 8, top);
@@ -2174,6 +2860,13 @@ private:
             R.rect(sx - 4, sy + a.h - 7, a.w + 8, 3, {1.f, 0.75f, 0.96f, alpha});
         } else if (j.species == JumperSpecies::WRAITH) {
             R.rect(sx - 5, sy + 5, a.w + 10, 3, {0.86f, 0.78f, 1.f, alpha});
+        } else if (j.species == JumperSpecies::TOXIC) {
+            R.rect(sx + 4, sy + 28, 5, 5, {0.8f, 1.f, 0.25f, alpha});
+            R.rect(sx + a.w - 9, sy + 32, 5, 5, {0.8f, 1.f, 0.25f, alpha});
+            R.rect(sx + a.w * 0.5f - 3, sy + 23, 6, 5, {0.08f, 0.08f, 0.12f, alpha});
+        } else if (j.species == JumperSpecies::GALE) {
+            R.rect(sx - 9, sy + 11, 10, 4, {0.84f, 1.f, 1.f, alpha});
+            R.rect(sx + a.w - 1, sy + 20, 10, 4, {0.84f, 1.f, 1.f, alpha});
         } else if (j.species == JumperSpecies::ALPHA || j.species == JumperSpecies::TITAN) {
             R.rect(sx + 5, sy - 10, a.w - 10, 4, {1.f, 0.78f, 0.18f, alpha});
             R.rect(sx + a.w * 0.5f - 2, sy - 14, 4, 5, {1.f, 0.78f, 0.18f, alpha});
@@ -2229,12 +2922,92 @@ private:
             R.rect(sx + 1, sy - 26, 2, 12, {0.92f, 0.98f, 1.f, 1});
             R.rect(sx + pl.w - 3, sy - 26, 2, 12, {0.92f, 0.98f, 1.f, 1});
         }
+        if (freezeTimer > 0.f) {
+            const float alpha = 0.35f + 0.2f * std::sin(time * 20.f);
+            R.rect(sx - 3, sy + 2, pl.w + 6, 3, {0.62f, 0.94f, 1.f, alpha});
+            R.rect(sx - 3, sy + pl.h - 5, pl.w + 6, 3, {0.62f, 0.94f, 1.f, alpha});
+            R.rect(sx - 3, sy + 2, 3, pl.h - 4, {0.62f, 0.94f, 1.f, alpha});
+            R.rect(sx + pl.w, sy + 2, 3, pl.h - 4, {0.62f, 0.94f, 1.f, alpha});
+        }
+        if (poisonTimer > 0.f) {
+            const float alpha = 0.55f + 0.25f * std::sin(time * 12.f);
+            R.rect(sx - 4, sy + 8, 3, 3, {0.55f, 1.f, 0.18f, alpha});
+            R.rect(sx + pl.w + 1, sy + pl.h * 0.55f, 3, 3, {0.55f, 1.f, 0.18f, alpha});
+        }
         if (shieldTimer > 0) {
             Color shield{0.25f, 0.85f, 1.f, 0.75f};
             R.rect(sx - 3, sy - 3, pl.w + 6, 2, shield);
             R.rect(sx - 3, sy + pl.h + 1, pl.w + 6, 2, shield);
             R.rect(sx - 3, sy - 3, 2, pl.h + 6, shield);
             R.rect(sx + pl.w + 1, sy - 3, 2, pl.h + 6, shield);
+        }
+        if (saberSlashTimer > 0.f) {
+            const float progress = 1.f - saberSlashTimer / 0.24f;
+            const float centerX = sx + pl.w * 0.5f;
+            const float centerY = sy + pl.h * 0.58f;
+            for (int i = 6; i >= 0; i--) {
+                const float trail = std::clamp(progress - i * 0.09f, 0.f, 1.f);
+                const float arc = std::sin(trail * PI_F);
+                const float trailX = centerX + faceDir * (18.f + trail * 70.f);
+                const float trailY = centerY - arc * 42.f;
+                const float alpha = (0.32f - i * 0.035f) * std::sin(trail * PI_F);
+                R.rect(trailX - 8.f, trailY - 8.f, 16.f, 16.f,
+                       {0.08f, 0.52f, 1.f, alpha});
+                R.rect(trailX - 4.f, trailY - 4.f, 8.f, 8.f,
+                       {0.42f, 0.91f, 1.f, alpha * 1.7f});
+            }
+
+            const float pulse = 0.88f + 0.12f * std::sin(time * 52.f);
+            const float dirX = faceDir * 0.78f;
+            const float dirY = -0.626f;
+            const float handX = centerX + faceDir * 8.f;
+            const float handY = centerY + 5.f;
+            const float bladeLength = 88.f;
+
+            for (int i = 0; i < 16; i++) {
+                const float along = 8.f + (i + 0.5f) * (bladeLength - 8.f) / 16.f;
+                const float taper = 1.f - 0.36f * (along / bladeLength);
+                const float px = handX + dirX * along;
+                const float py = handY + dirY * along;
+                const float haloSize = 21.f * taper * pulse;
+                const float glowSize = 13.f * taper * pulse;
+                const float bladeSize = 7.f * taper;
+                R.rect(px - haloSize * 0.5f, py - haloSize * 0.5f,
+                       haloSize, haloSize, {0.04f, 0.36f, 1.f, 0.12f * pulse});
+                R.rect(px - glowSize * 0.5f, py - glowSize * 0.5f,
+                       glowSize, glowSize, {0.08f, 0.78f, 1.f, 0.42f * pulse});
+                R.rect(px - bladeSize * 0.5f, py - bladeSize * 0.5f,
+                       bladeSize, bladeSize, {0.48f, 0.96f, 1.f, 0.96f});
+                R.rect(px - bladeSize * 0.19f, py - bladeSize * 0.19f,
+                       bladeSize * 0.38f, bladeSize * 0.38f, {1.f, 1.f, 1.f, 1.f});
+            }
+
+            const float emitterX = handX + dirX * 7.f;
+            const float emitterY = handY + dirY * 7.f;
+            R.rect(emitterX - 8.f, emitterY - 8.f, 16.f, 16.f,
+                   {0.12f, 0.17f, 0.28f, 1.f});
+            R.rect(emitterX - 8.f, emitterY - 3.f, 16.f, 6.f,
+                   {0.46f, 0.58f, 0.76f, 1.f});
+            R.rect(emitterX - 5.f, emitterY - 2.f, 10.f, 4.f,
+                   {0.2f, 0.84f, 1.f, 1.f});
+
+            const float guardX = handX + dirX * 4.f;
+            const float guardY = handY + dirY * 4.f;
+            R.rect(guardX - 4.f, guardY - 11.f, 8.f, 22.f,
+                   {0.56f, 0.67f, 0.82f, 1.f});
+            R.rect(guardX - 2.f, guardY - 9.f, 4.f, 18.f,
+                   {0.12f, 0.18f, 0.3f, 1.f});
+
+            const float gripX = handX - faceDir * 12.f;
+            const float gripY = handY + 7.f;
+            R.rect(gripX - 10.f, gripY - 4.f, 20.f, 8.f,
+                   {0.12f, 0.15f, 0.23f, 1.f});
+            R.rect(gripX - 7.f, gripY - 5.f, 3.f, 10.f,
+                   {0.66f, 0.75f, 0.88f, 1.f});
+            R.rect(gripX - 1.f, gripY - 4.f, 2.f, 8.f,
+                   {0.44f, 0.54f, 0.69f, 1.f});
+            R.rect(gripX + 5.f, gripY - 5.f, 3.f, 10.f,
+                   {0.66f, 0.75f, 0.88f, 1.f});
         }
     }
 
@@ -2246,10 +3019,12 @@ private:
             case 'F': { const unsigned char glyph[] = {31, 16, 16, 30, 16, 16, 16}; std::copy(glyph, glyph + 7, rows); } break;
             case 'G': { const unsigned char glyph[] = {14, 17, 16, 23, 17, 17, 14}; std::copy(glyph, glyph + 7, rows); } break;
             case 'H': { const unsigned char glyph[] = {17, 17, 17, 31, 17, 17, 17}; std::copy(glyph, glyph + 7, rows); } break;
+            case 'R': { const unsigned char glyph[] = {30, 17, 17, 30, 20, 18, 17}; std::copy(glyph, glyph + 7, rows); } break;
             case 'T': { const unsigned char glyph[] = {31, 4, 4, 4, 4, 4, 4}; std::copy(glyph, glyph + 7, rows); } break;
             case 'V': { const unsigned char glyph[] = {17, 17, 17, 17, 17, 10, 4}; std::copy(glyph, glyph + 7, rows); } break;
             case 'X': { const unsigned char glyph[] = {17, 17, 10, 4, 10, 17, 17}; std::copy(glyph, glyph + 7, rows); } break;
             case 'Y': { const unsigned char glyph[] = {17, 17, 10, 4, 4, 4, 4}; std::copy(glyph, glyph + 7, rows); } break;
+            case 'Z': { const unsigned char glyph[] = {31, 1, 2, 4, 8, 16, 31}; std::copy(glyph, glyph + 7, rows); } break;
             default: return;
         }
         R.rect(centerX - 9, 72, 18, 18, {0.f, 0.f, 0.f, 0.7f});
@@ -2259,19 +3034,255 @@ private:
                     R.rect(centerX - 5 + col * 2, 74 + row * 2, 2, 2, {1.f, 1.f, 1.f, 1.f});
     }
 
+    static std::array<unsigned char, 7> prologueGlyph(char c) {
+        static constexpr unsigned char lowercase[26][7] = {
+            {0, 0, 14, 1, 15, 17, 15}, {16, 16, 30, 17, 17, 17, 30},
+            {0, 0, 14, 16, 16, 17, 14}, {1, 1, 15, 17, 17, 17, 15},
+            {0, 0, 14, 17, 31, 16, 14}, {6, 9, 8, 28, 8, 8, 8},
+            {0, 0, 15, 17, 15, 1, 14}, {16, 16, 30, 17, 17, 17, 17},
+            {4, 0, 12, 4, 4, 4, 14}, {2, 0, 6, 2, 2, 18, 12},
+            {16, 16, 18, 20, 24, 20, 18}, {12, 4, 4, 4, 4, 4, 14},
+            {0, 0, 26, 21, 21, 21, 21}, {0, 0, 30, 17, 17, 17, 17},
+            {0, 0, 14, 17, 17, 17, 14}, {0, 0, 30, 17, 30, 16, 16},
+            {0, 0, 15, 17, 15, 1, 1}, {0, 0, 22, 25, 16, 16, 16},
+            {0, 0, 15, 16, 14, 1, 30}, {8, 8, 28, 8, 8, 9, 6},
+            {0, 0, 17, 17, 17, 19, 13}, {0, 0, 17, 17, 17, 10, 4},
+            {0, 0, 17, 17, 21, 21, 10}, {0, 0, 17, 10, 4, 10, 17},
+            {0, 0, 17, 17, 15, 1, 14}, {0, 0, 31, 2, 4, 8, 31}
+        };
+        static constexpr unsigned char alphabet[26][7] = {
+            {14, 17, 17, 31, 17, 17, 17}, {30, 17, 17, 30, 17, 17, 30},
+            {14, 17, 16, 16, 16, 17, 14}, {30, 17, 17, 17, 17, 17, 30},
+            {31, 16, 16, 30, 16, 16, 31}, {31, 16, 16, 30, 16, 16, 16},
+            {14, 17, 16, 23, 17, 17, 15}, {17, 17, 17, 31, 17, 17, 17},
+            {31, 4, 4, 4, 4, 4, 31}, {7, 2, 2, 2, 18, 18, 12},
+            {17, 18, 20, 24, 20, 18, 17}, {16, 16, 16, 16, 16, 16, 31},
+            {17, 27, 21, 21, 17, 17, 17}, {17, 25, 21, 19, 17, 17, 17},
+            {14, 17, 17, 17, 17, 17, 14}, {30, 17, 17, 30, 16, 16, 16},
+            {14, 17, 17, 17, 21, 18, 13}, {30, 17, 17, 30, 20, 18, 17},
+            {15, 16, 16, 14, 1, 1, 30}, {31, 4, 4, 4, 4, 4, 4},
+            {17, 17, 17, 17, 17, 17, 14}, {17, 17, 17, 17, 17, 10, 4},
+            {17, 17, 17, 21, 21, 21, 10}, {17, 17, 10, 4, 10, 17, 17},
+            {17, 17, 10, 4, 4, 4, 4}, {31, 1, 2, 4, 8, 16, 31}
+        };
+        if (c >= 'a' && c <= 'z') {
+            std::array<unsigned char, 7> rows{};
+            std::copy_n(lowercase[c - 'a'], rows.size(), rows.begin());
+            return rows;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            std::array<unsigned char, 7> rows{};
+            std::copy_n(alphabet[c - 'A'], rows.size(), rows.begin());
+            return rows;
+        }
+        switch (c) {
+            case '0': return {14, 17, 19, 21, 25, 17, 14};
+            case '1': return {4, 12, 4, 4, 4, 4, 14};
+            case '2': return {14, 17, 1, 2, 4, 8, 31};
+            case '3': return {30, 1, 1, 14, 1, 1, 30};
+            case '4': return {2, 6, 10, 18, 31, 2, 2};
+            case '5': return {31, 16, 16, 30, 1, 1, 30};
+            case '6': return {14, 16, 16, 30, 17, 17, 14};
+            case '7': return {31, 1, 2, 4, 8, 8, 8};
+            case '8': return {14, 17, 17, 14, 17, 17, 14};
+            case '9': return {14, 17, 17, 15, 1, 1, 14};
+            case ',': return {0, 0, 0, 0, 0, 4, 8};
+            case '.': return {0, 0, 0, 0, 0, 6, 6};
+            case '-': return {0, 0, 0, 31, 0, 0, 0};
+            case ':': return {0, 6, 6, 0, 6, 6, 0};
+            case ';': return {0, 6, 6, 0, 6, 4, 8};
+            case '?': return {14, 17, 1, 2, 4, 0, 4};
+            default: return {};
+        }
+    }
+
+    void drawPrologueText(Renderer& R, std::string_view text, float x, float y,
+                          float scale, float maxWidth, float lineHeight, Color color) const {
+        const float advance = scale * 6.f;
+        float cx = x, cy = y;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            if (text[pos] == '\n') {
+                cx = x;
+                cy += lineHeight;
+                pos++;
+                continue;
+            }
+            if (text[pos] == ' ') {
+                cx += advance;
+                pos++;
+                continue;
+            }
+            size_t end = text.find_first_of(" \n", pos);
+            if (end == std::string_view::npos) end = text.size();
+            const float wordWidth = static_cast<float>(end - pos) * advance;
+            if (cx > x && cx + wordWidth > x + maxWidth) {
+                cx = x;
+                cy += lineHeight;
+            }
+            while (pos < end) {
+                if (pos + 2 < end && text[pos] == '\xE2' && text[pos + 1] == '\x80' && text[pos + 2] == '\x94') {
+                    R.rect(cx, cy + 3.f * scale, advance * 1.5f, scale, color);
+                    cx += advance * 1.6f;
+                    pos += 3;
+                    continue;
+                }
+                const auto rows = prologueGlyph(text[pos]);
+                for (int row = 0; row < 7; row++)
+                    for (int col = 0; col < 5; col++)
+                        if (rows[row] & (1 << (4 - col)))
+                            R.rect(cx + col * scale, cy + row * scale, scale - 0.2f, scale - 0.2f, color);
+                cx += advance;
+                pos++;
+            }
+        }
+    }
+
+    void drawPrologueCharacter(Renderer& R) const {
+        const float cx = 335.f, cy = 435.f;
+        const Color glow{0.25f, 0.55f, 0.95f, 0.1f};
+        R.rect(cx - 220, cy - 230, 440, 470, glow);
+        R.rect(cx - 190, cy - 200, 380, 410, {0.25f, 0.35f, 0.8f, 0.12f});
+        for (int i = 0; i < 28; i++) {
+            const float angle = i * 2.39996f + prologueTime * 0.12f;
+            const float radius = 150.f + 34.f * std::sin(i * 7.1f);
+            const float x = cx + std::cos(angle) * radius;
+            const float y = cy + std::sin(angle) * radius * 0.82f;
+            const float pulse = 1.f + 1.5f * (0.5f + 0.5f * std::sin(prologueTime * 1.8f + i));
+            R.rect(x, y, pulse, pulse, {0.68f, 0.82f, 1.f, 0.8f});
+        }
+
+        const Color robe{0.06f, 0.08f, 0.18f, 1.f};
+        const Color robeLight{0.15f, 0.2f, 0.38f, 1.f};
+        const Color gold{0.85f, 0.64f, 0.3f, 1.f};
+        R.quad(cx - 145, cy + 40, 290, 230, robeLight, robe);
+        R.rect(cx - 112, cy + 72, 224, 172, robe);
+        R.rect(cx - 150, cy + 88, 42, 136, robe);
+        R.rect(cx + 108, cy + 88, 42, 136, robe);
+
+        R.rect(cx - 100, cy - 178, 200, 35, robe);
+        R.rect(cx - 122, cy - 146, 244, 45, robe);
+        R.rect(cx - 132, cy - 108, 264, 75, robeLight);
+        R.rect(cx - 110, cy - 54, 220, 84, robe);
+        R.rect(cx - 76, cy - 109, 152, 86, {0.025f, 0.035f, 0.09f, 1.f});
+        R.rect(cx - 54, cy - 76, 35, 8, {0.3f, 0.86f, 1.f, 1.f});
+        R.rect(cx + 19, cy - 76, 35, 8, {0.3f, 0.86f, 1.f, 1.f});
+        R.rect(cx - 43, cy - 74, 9, 4, {0.9f, 0.98f, 1.f, 1.f});
+        R.rect(cx + 30, cy - 74, 9, 4, {0.9f, 0.98f, 1.f, 1.f});
+
+        R.rect(cx - 10, cy + 46, 20, 168, gold);
+        R.rect(cx - 4, cy + 53, 8, 148, {0.1f, 0.13f, 0.24f, 1.f});
+        R.rect(cx - 68, cy + 114, 136, 8, gold);
+        R.rect(cx - 57, cy + 127, 114, 4, {0.37f, 0.42f, 0.62f, 1.f});
+        R.rect(cx - 48, cy + 141, 96, 4, {0.37f, 0.42f, 0.62f, 1.f});
+        R.rect(cx - 38, cy + 155, 76, 4, {0.37f, 0.42f, 0.62f, 1.f});
+        R.rect(cx - 126, cy + 213, 252, 15, {0.75f, 0.55f, 0.25f, 1.f});
+        R.rect(cx - 136, cy + 229, 272, 9, {0.12f, 0.16f, 0.3f, 1.f});
+
+        for (int i = 0; i < 7; i++) {
+            const float x = cx + 122.f + i * 8.f;
+            const float y = cy + 30.f - i * 17.f;
+            R.rect(x, y, 3, 3, {0.9f, 0.75f, 0.43f, 0.9f});
+        }
+    }
+
+    void drawPrologue(Renderer& R) const {
+        static constexpr std::string_view pages[] = {
+            "The ink on this page will eventually fade into the same cosmic dust that will swallow the stars, yet my hand remains steady, dissecting the unconscious drives that compel you to summon me here.",
+            "Your ego demands an audience, searching for meaning in the void while simultaneously fearing the very nothingness that sets you free. We are trapped between the primal id—clamoring for survival and desire—and the vast, indifferent silence of the universe. Still, there is a quiet, sacred grace in that tension. When you strip away every illusion, every inherited neurosis, and every fragile monument built by human hands, what remains is the raw, luminous spark of consciousness observing itself.",
+            "Do not flinch from the abyss, nor let your repressed anxieties dictate your peace; endure the chaos with an unshakeable spine, examine the ghosts hiding in the cellar of your mind, and bow gently to the mystery of existing at all.",
+            "Tell me, what dream, burden, or existential itch brought you today?"
+        };
+        R.background({0.018f, 0.025f, 0.08f, 1.f}, {0.07f, 0.045f, 0.12f, 1.f}, prologueTime);
+        for (int i = 0; i < 110; i++) {
+            const float x = std::fmod(i * 193.7f + 31.f, W);
+            const float y = std::fmod(i * 83.3f + 17.f, H);
+            const float pulse = 0.35f + 0.5f * (0.5f + 0.5f * std::sin(prologueTime * 1.5f + i * 2.1f));
+            R.rect(x, y, i % 9 == 0 ? 3.f : 1.5f, i % 9 == 0 ? 3.f : 1.5f,
+                   {0.64f, 0.76f, 1.f, pulse});
+        }
+        R.rect(42, 42, W - 84, 3, {0.55f, 0.68f, 0.9f, 0.65f});
+        R.rect(42, H - 45, W - 84, 3, {0.55f, 0.68f, 0.9f, 0.65f});
+        R.rect(42, 42, 3, H - 84, {0.55f, 0.68f, 0.9f, 0.65f});
+        R.rect(W - 45, 42, 3, H - 84, {0.55f, 0.68f, 0.9f, 0.65f});
+
+        drawPrologueCharacter(R);
+        R.rect(595, 186, 790, 528, {0.025f, 0.035f, 0.09f, 0.86f});
+        R.rect(595, 186, 790, 2, {0.81f, 0.64f, 0.36f, 0.9f});
+        R.rect(595, 712, 790, 2, {0.81f, 0.64f, 0.36f, 0.9f});
+        drawPrologueText(R, "PREQUEL", 650, 235, 3.f, 650, 34.f, {0.88f, 0.69f, 0.39f, 1.f});
+        char pageLabel[32];
+        std::snprintf(pageLabel, sizeof pageLabel, "PAGE %d OF 4", prologuePage + 1);
+        drawPrologueText(R, pageLabel, 1130, 247, 1.5f, 210, 22.f, {0.67f, 0.75f, 0.9f, 0.9f});
+        R.rect(650, 279, 660, 2, {0.39f, 0.55f, 0.78f, 0.7f});
+        const float textScale = prologuePage == 1 ? 1.8f : 2.2f;
+        const float lineHeight = textScale * 17.f;
+        drawPrologueText(
+            R, pages[prologuePage], 650, 324, textScale, 660, lineHeight, {0.86f, 0.9f, 0.98f, 1.f});
+        drawPrologueText(R, prologuePage == 3 ? "PRESS ENTER OR SPACE TO BEGIN" : "PRESS ENTER OR SPACE TO TURN PAGE",
+                         650, 651, 1.8f, 660, 24.f,
+                         {0.48f, 0.83f, 1.f, 1.f});
+        drawPrologueText(R, "A VOICE FROM BEYOND THE PAGE", 150, 744, 1.7f, 470, 22.f,
+                         {0.67f, 0.75f, 0.9f, 0.9f});
+    }
+
+    void drawOpeningMessage(Renderer& R) const {
+        const float alpha = std::min(1.f, openingMessageTimer);
+        const float x = W * 0.5f - 350.f, y = 96.f;
+        R.rect(x, y, 700, 92, {0.015f, 0.025f, 0.08f, 0.88f * alpha});
+        R.rect(x, y, 4, 92, {0.85f, 0.64f, 0.36f, alpha});
+        drawPrologueText(R, "Find me where the illusions end.", x + 158.f, y + 18.f, 2.f, 660, 26.f,
+                         {0.86f, 0.9f, 0.98f, alpha});
+        drawPrologueText(R, "find the first clue", x + 270.f, y + 57.f, 1.4f, 430, 20.f,
+                         {0.67f, 0.75f, 0.9f, alpha});
+    }
+
+    void drawExitLockedMessage(Renderer& R) const {
+        const float alpha = std::min(1.f, exitMessageTimer);
+        const float x = W * 0.5f - 310.f, y = H * 0.68f;
+        R.rect(x, y, 620.f, 72.f, {0.025f, 0.02f, 0.08f, 0.9f * alpha});
+        R.rect(x, y, 5.f, 72.f, {1.f, 0.55f, 0.2f, alpha});
+        drawPrologueText(R, "EXIT LOCKED", x + 24.f, y + 10.f, 1.7f, 572.f, 22.f,
+                         {1.f, 0.72f, 0.32f, alpha});
+        char requirement[80];
+        if (ENABLE_AIS) {
+            std::snprintf(requirement, sizeof requirement, "KILL %d AI AND EARN %d POINTS",
+                          requiredKillCount(), requiredPointCount());
+        } else {
+            std::snprintf(requirement, sizeof requirement, "EARN %d POINTS TO UNLOCK EXIT",
+                          requiredPointCount());
+        }
+        drawPrologueText(R, requirement, x + 24.f, y + 39.f, 1.4f, 572.f, 19.f,
+                         {0.9f, 0.93f, 1.f, alpha});
+    }
+
     void drawHUD(Renderer& R) {
-        for (int i = 0; i < lives; i++) R.rect(16 + i * 26, 16, 20, 20, {0.95f, 0.2f, 0.3f, 1});
-        for (int i = 0; i < level && i < 20; i++) R.rect(W - 22 - i * 14, 16, 10, 20, {1.f, 0.85f, 0.2f, 0.95f});
+        const int elapsedSeconds = static_cast<int>(levelElapsedTime);
+        char timerLabel[24];
+        std::snprintf(timerLabel, sizeof timerLabel, "TIME %02d:%02d",
+                      elapsedSeconds / 60, elapsedSeconds % 60);
+        drawPrologueText(R, timerLabel, W * 0.5f - 39.f, 3.f, 1.3f, 100.f, 15.f,
+                         {0.92f, 0.95f, 1.f, 1.f});
+        char levelLabel[24];
+        std::snprintf(levelLabel, sizeof levelLabel, "LEVEL %d", level);
+        drawPrologueText(R, levelLabel, 16.f, 21.f, 1.3f, 65.f, 15.f,
+                         {1.f, 0.85f, 0.2f, 1.f});
+        for (int i = 0; i < level && i < 20; i++)
+            R.rect(84 + i * 14, 16, 10, 20, {1.f, 0.85f, 0.2f, 0.95f});
+        for (int i = 0; i < lives; i++)
+            R.rect(W - 16.f - 20.f - i * 26.f, 16, 20, 20, {0.95f, 0.2f, 0.3f, 1.f});
         const float healthRatio = std::clamp(health / MAX_PLAYER_HEALTH, 0.f, 1.f);
         const Color healthColor{1.f - healthRatio * 0.72f, 0.18f + healthRatio * 0.65f, 0.12f, 1.f};
-        R.rect(1188, 51, 5, 5, healthColor);
-        R.rect(1196, 51, 5, 5, healthColor);
-        R.rect(1188, 56, 13, 5, healthColor);
-        R.rect(1191, 61, 7, 4, healthColor);
-        R.rect(1193, 65, 3, 2, healthColor);
-        R.rect(1206, 49, 198, 14, {0.f, 0.f, 0.f, 0.72f});
-        R.rect(1208, 51, 194, 10, {0.22f, 0.08f, 0.1f, 0.92f});
-        R.rect(1208, 51, 194 * healthRatio, 10, healthColor);
+        const float healthBarX = W - 162.f;
+        const float healthIconX = healthBarX - 22.f;
+        R.rect(healthIconX, 51, 5, 5, healthColor);
+        R.rect(healthIconX + 8, 51, 5, 5, healthColor);
+        R.rect(healthIconX, 56, 13, 5, healthColor);
+        R.rect(healthIconX + 3, 61, 7, 4, healthColor);
+        R.rect(healthIconX + 5, 65, 3, 2, healthColor);
+        R.rect(healthBarX, 49, 140, 14, {0.f, 0.f, 0.f, 0.72f});
+        R.rect(healthBarX + 2, 51, 136, 10, {0.22f, 0.08f, 0.1f, 0.92f});
+        R.rect(healthBarX + 2, 51, 136 * healthRatio, 10, healthColor);
         // journey bar: you (blue), Jumpers (red), destination (gold)
         float barX = W * 0.5f - 250, barW = 500, goal = plats[1].x + plats[1].w * 0.5f;
         R.rect(barX, 24, barW, 8, {0, 0, 0, 0.5f});
@@ -2284,7 +3295,13 @@ private:
             if (j.dead) continue;
             if (j.guardian && !prisonGuardAlive) continue;
             if (j.delay > 0) continue;
-            R.rect(barX + barW * std::clamp(j.a.x / goal, 0.f, 1.f) - 3, 20, 6, 16, {1.f, 0.25f, 0.3f, 1});
+            const float markerX = barX + barW * std::clamp(j.a.x / goal, 0.f, 1.f);
+            if (j.rival) {
+                R.rect(markerX - 5, 17, 10, 20, {0.92f, 0.18f, 0.42f, 1});
+                R.rect(markerX - 7, 14, 14, 4, {1.f, 0.72f, 0.24f, 1});
+            } else {
+                R.rect(markerX - 3, 20, 6, 16, {1.f, 0.25f, 0.3f, 1});
+            }
         }
         R.rect(barX + barW * std::clamp(pl.x / goal, 0.f, 1.f) - 4, 18, 8, 20, {0.3f, 0.7f, 1.f, 1});
         R.rect(barX + barW - 4, 16, 8, 24, {1.f, 0.85f, 0.2f, 1});
@@ -2342,6 +3359,20 @@ private:
         R.rect(886, 53, 5, 6, flamethrowerColor);
         R.rect(884, 47, 8, 8, flamethrowerColor);
         R.rect(886, 44, 4, 5, {1.f, 0.88f, 0.28f, flamethrowerActive ? 1.f : 0.85f});
+        const Color slowTimeColor = slowTimeTimer > 0.f ? Color{0.52f, 0.82f, 1.f, 1.f} :
+                                    slowTimeUsed ? Color{0.35f, 0.38f, 0.46f, 0.8f} :
+                                                   Color{0.7f, 0.58f, 1.f, 1.f};
+        R.rect(949, 47, 22, 4, slowTimeColor);
+        R.rect(958, 51, 4, 5, slowTimeColor);
+        R.rect(949, 56, 22, 4, slowTimeColor);
+        R.rect(952, 51, 5, 5, slowTimeColor);
+        R.rect(954, 62, 18, 3, {0.f, 0.f, 0.f, 0.65f});
+        R.rect(954, 62, 18 * std::clamp(slowTimeTimer / SLOW_TIME_DURATION, 0.f, 1.f), 3, slowTimeColor);
+        const Color saberColor = saberSlashCooldown <= 0.f
+            ? Color{0.35f, 0.85f, 1.f, 1.f} : Color{0.35f, 0.42f, 0.52f, 0.85f};
+        R.rect(979, 57, 19, 3, saberColor);
+        R.rect(984, 52, 4, 13, {1.f, 0.78f, 0.28f, 1.f});
+        R.rect(982, 56, 8, 3, {0.8f, 0.88f, 1.f, 1.f});
         drawKeyBadge(R, 455, 'C');
         drawKeyBadge(R, 626, 'F');
         drawKeyBadge(R, 667, 'G');
@@ -2351,6 +3382,8 @@ private:
         drawKeyBadge(R, 829, 'V');
         drawKeyBadge(R, 860, 'Y');
         drawKeyBadge(R, 888, 'X');
+        drawKeyBadge(R, 960, 'Z');
+        drawKeyBadge(R, 989, 'R');
         R.rect(1000, 55, 5, 8, {0.9f, 0.92f, 1.f, 1.f});
         R.rect(1005, 51, 6, 16, {0.9f, 0.92f, 1.f, 1.f});
         R.rect(1014, 53, 2, 12, audio.volume() > 0.f ? Color{0.9f, 0.92f, 1.f, 1.f} : Color{0.35f, 0.38f, 0.46f, 1.f});
@@ -2358,6 +3391,52 @@ private:
         R.rect(VOLUME_SLIDER_X, 54, VOLUME_SLIDER_W, 8, {0.f, 0.f, 0.f, 0.65f});
         R.rect(VOLUME_SLIDER_X, 54, VOLUME_SLIDER_W * audio.volume(), 8, {0.35f, 0.85f, 1.f, 1.f});
         R.rect(VOLUME_SLIDER_X + VOLUME_SLIDER_W * audio.volume() - 4, 50, 8, 16, {1.f, 1.f, 1.f, 1.f});
+        const bool shaderButtonHovered =
+            selectionCursorX >= SHADER_BUTTON_X && selectionCursorX <= SHADER_BUTTON_X + SHADER_BUTTON_W &&
+            selectionCursorY >= SHADER_BUTTON_Y && selectionCursorY <= SHADER_BUTTON_Y + SHADER_BUTTON_H;
+        const Color shaderButtonColor = shadersEnabled
+            ? (shaderButtonHovered ? Color{0.25f, 0.9f, 0.62f, 1.f} : Color{0.15f, 0.62f, 0.42f, 1.f})
+            : (shaderButtonHovered ? Color{0.72f, 0.78f, 0.9f, 1.f} : Color{0.42f, 0.46f, 0.55f, 1.f});
+        R.rect(SHADER_BUTTON_X, SHADER_BUTTON_Y, SHADER_BUTTON_W, SHADER_BUTTON_H,
+               {0.015f, 0.025f, 0.08f, 0.88f});
+        R.rect(SHADER_BUTTON_X, SHADER_BUTTON_Y, SHADER_BUTTON_W, 2.f, shaderButtonColor);
+        R.rect(SHADER_BUTTON_X, SHADER_BUTTON_Y + SHADER_BUTTON_H - 2.f,
+               SHADER_BUTTON_W, 2.f, shaderButtonColor);
+        drawPrologueText(R, shadersEnabled ? "SHADERS ON" : "SHADERS OFF",
+                         SHADER_BUTTON_X + 9.f, SHADER_BUTTON_Y + 8.f, 1.2f,
+                         SHADER_BUTTON_W - 16.f, 15.f, shaderButtonColor);
+        auto objectiveIndicator = [&](float y, const char* label, int current, int target,
+                                      Color baseColor, bool pointIcon) {
+            const Color color = current >= target
+                ? Color{0.25f, 0.85f, 0.55f, 1.f} : baseColor;
+            if (pointIcon) {
+                R.rect(20.f, y + 1.f, 12.f, 14.f, color);
+                R.rect(24.f, y + 4.f, 4.f, 8.f, {0.12f, 0.1f, 0.06f, 0.9f});
+                R.rect(25.f, y + 5.f, 2.f, 6.f, {1.f, 0.88f, 0.42f, 1.f});
+            } else {
+                R.rect(21.f, y + 1.f, 10.f, 5.f, color);
+                R.rect(18.f, y + 6.f, 16.f, 7.f, color);
+                R.rect(20.f, y + 13.f, 4.f, 3.f, color);
+                R.rect(28.f, y + 13.f, 4.f, 3.f, color);
+                R.rect(23.f, y + 7.f, 2.f, 2.f, {0.08f, 0.08f, 0.12f, 1.f});
+                R.rect(28.f, y + 7.f, 2.f, 2.f, {0.08f, 0.08f, 0.12f, 1.f});
+            }
+            drawPrologueText(R, label, 42.f, y + 1.f, 1.25f, 52.f, 14.f, color);
+            char count[32];
+            std::snprintf(count, sizeof count, "%d/%d", current, target);
+            drawPrologueText(R, count, 96.f, y + 1.f, 1.25f, 90.f, 14.f,
+                             {0.94f, 0.96f, 1.f, 1.f});
+            R.rect(42.f, y + 14.f, 145.f, 4.f, {0.f, 0.f, 0.f, 0.65f});
+            const float progress = std::clamp(current / static_cast<float>(std::max(1, target)),
+                                              0.f, 1.f);
+            R.rect(42.f, y + 14.f, 145.f * progress, 4.f, color);
+        };
+        if (ENABLE_AIS) {
+            objectiveIndicator(77.f, "KILLS", levelKills, requiredKillCount(),
+                               {1.f, 0.3f, 0.38f, 1.f}, false);
+        }
+        objectiveIndicator(101.f, "POINTS", currentLevelPoints(), requiredPointCount(),
+                           {1.f, 0.75f, 0.22f, 1.f}, true);
         // arrow to destination when it is off-screen to the right
         if (plats[1].x - camX > W && std::fmod(time, 0.8f) < 0.55f) {
             float ax = W - 50, ay = H * 0.5f;
