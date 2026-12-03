@@ -257,7 +257,8 @@ CMakeFiles/vkjumper.dir/src/renderer.cpp.o: \
  /usr/include/c++/15/fstream \
  /usr/include/x86_64-linux-gnu/c++/15/bits/basic_file.h \
  /usr/include/x86_64-linux-gnu/c++/15/bits/c++io.h \
- /usr/include/c++/15/bits/fstream.tcc /usr/include/c++/15/set \
+ /usr/include/c++/15/bits/fstream.tcc /usr/include/c++/15/iterator \
+ /usr/include/c++/15/bits/stream_iterator.h /usr/include/c++/15/set \
  /usr/include/c++/15/bits/stl_tree.h \
  /usr/include/c++/15/bits/node_handle.h \
  /usr/include/c++/15/bits/stl_set.h \

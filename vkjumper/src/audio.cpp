@@ -190,6 +190,7 @@ struct Audio::Impl {
     unsigned int musicVariation = 0;
     bool ready = false;
     bool musicAvailable = false;
+    bool enabled = true;
     float volume = 1.f;
 
     void shutdown() {
@@ -282,7 +283,7 @@ bool Audio::init() {
         return false;
     }
     impl->musicAvailable = true;
-    alListenerf(AL_GAIN, impl->volume);
+    alListenerf(AL_GAIN, impl->enabled ? impl->volume : 0.f);
     if (alGetError() != AL_NO_ERROR) {
         std::fprintf(stderr, "Audio: could not set the master volume; sound is disabled.\n");
         impl->shutdown();
@@ -351,11 +352,23 @@ void Audio::updateMusic() {
 void Audio::setVolume(float volume) {
     impl->volume = std::clamp(volume, 0.f, 1.f);
     if (!impl->ready) return;
-    alListenerf(AL_GAIN, impl->volume);
+    alListenerf(AL_GAIN, impl->enabled ? impl->volume : 0.f);
     if (alGetError() != AL_NO_ERROR)
         std::fprintf(stderr, "Audio: OpenAL could not set the master volume.\n");
 }
 
 float Audio::volume() const {
     return impl->volume;
+}
+
+void Audio::setEnabled(bool enabled) {
+    impl->enabled = enabled;
+    if (!impl->ready) return;
+    alListenerf(AL_GAIN, impl->enabled ? impl->volume : 0.f);
+    if (alGetError() != AL_NO_ERROR)
+        std::fprintf(stderr, "Audio: OpenAL could not change sound output.\n");
+}
+
+bool Audio::enabled() const {
+    return impl->enabled;
 }

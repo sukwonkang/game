@@ -4,8 +4,8 @@ HOW TO RUN
 1. Extract the entire ZIP file to a folder.
 2. Double-click Run-VkJumper.bat.
 
-The folder includes the game, shaders, GLFW, OpenAL Soft, and the Vulkan
-loader. No separate library installation is needed.
+The folder includes the game, shaders, GLFW, OpenAL Soft, the Vulkan loader,
+and required compiler runtime DLLs. No separate library installation is needed.
 
 REQUIREMENT
 A Vulkan-capable graphics driver is required. Most current Intel, NVIDIA,
@@ -17,7 +17,17 @@ Enter/Space: advance the opening pages
 A/D or arrows: move
 Space/W/Up: jump
 S/Down: drop through a platform
-R: respawn
-Esc: quit
+R: saber slash (while jumping)
+T: open platform selection
+Esc: open/close Settings
 
-See the project README for the full gameplay controls.
+SETTINGS
+Use Up/Down to select and Left/Right to change. Configure window mode,
+display resolution, FPS cap, shaders, sound, and volume. Settings pauses gameplay.
+Use Enter to select Resume or Quit.
+
+The FPS options are 30, 60, 120, 240, 480, and 500. The game simulation
+continues to use a fixed 120 Hz update step independently of the FPS cap.
+
+LICENSES
+See the included license files for third-party components.

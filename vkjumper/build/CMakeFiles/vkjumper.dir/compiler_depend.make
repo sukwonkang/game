@@ -778,6 +778,7 @@ CMakeFiles/vkjumper.dir/src/renderer.cpp.o: /home/ss/Downloads/game/vkjumper/src
   /usr/include/c++/15/bits/stl_tree.h \
   /usr/include/c++/15/bits/stl_uninitialized.h \
   /usr/include/c++/15/bits/stl_vector.h \
+  /usr/include/c++/15/bits/stream_iterator.h \
   /usr/include/c++/15/bits/streambuf.tcc \
   /usr/include/c++/15/bits/streambuf_iterator.h \
   /usr/include/c++/15/bits/string_view.tcc \
@@ -821,6 +822,7 @@ CMakeFiles/vkjumper.dir/src/renderer.cpp.o: /home/ss/Downloads/game/vkjumper/src
   /usr/include/c++/15/ios \
   /usr/include/c++/15/iosfwd \
   /usr/include/c++/15/istream \
+  /usr/include/c++/15/iterator \
   /usr/include/c++/15/limits \
   /usr/include/c++/15/locale \
   /usr/include/c++/15/memory \
@@ -1097,6 +1099,8 @@ CMakeFiles/vkjumper.dir/src/audio.cpp.o:
 /usr/include/c++/15/streambuf:
 
 /usr/include/c++/15/locale:
+
+/usr/include/c++/15/iterator:
 
 /usr/include/c++/15/istream:
 
@@ -1685,6 +1689,8 @@ CMakeFiles/vkjumper.dir/src/audio.cpp.o:
 /usr/include/c++/15/tr1/ell_integral.tcc:
 
 /usr/include/x86_64-linux-gnu/sys/cdefs.h:
+
+/usr/include/c++/15/bits/stream_iterator.h:
 
 /usr/include/x86_64-linux-gnu/sys/select.h:
 

@@ -47,6 +47,8 @@ public:
     void updateMusic();
     void setVolume(float volume);
     float volume() const;
+    void setEnabled(bool enabled);
+    bool enabled() const;
 
 private:
     struct Impl;

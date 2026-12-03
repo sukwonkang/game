@@ -105,6 +105,12 @@ struct BackgroundTheme {
     Color skyTop, skyBottom, cloud, moon, planet, accent, star, farMountain, nearMountain;
 };
 
+struct ScreenResolution {
+    int width;
+    int height;
+    int refreshRate;
+};
+
 struct Hazard {
     float x = 0, y = 0, baseX = 0, amp = 0, speed = 1, phase = 0;
 };
@@ -147,6 +153,7 @@ public:
     GLFWwindow* win = nullptr;
     void init(GLFWwindow* w) {
         win = w;
+        initDisplaySettings();
         audio.init();
         newGame();
         if (!SHOW_PREQUEL) openingMessageTimer = 7.f;
@@ -217,11 +224,248 @@ public:
         jumpHeld = j; downHeld = d; rHeld = r; enterHeld = e; carHeld = c; fireHeld = f; flamethrowerHeld = x; netHeld = g; catapultHeld = b; platformPullHeld = h; bridgeHeld = v; rocketHeld = y; transformHeld = t; slowTimeHeld = z;
         volumeDownHeld = volumeDown; volumeUpHeld = volumeUp;
         selectionClickHeld = click; escapeHeld = esc;
-        if (escapeEdge && !platformSelectMode) glfwSetWindowShouldClose(win, GLFW_TRUE);
+        if (escapeEdge && !platformSelectMode) {
+            settingsMenuOpen = !settingsMenuOpen;
+            settingsUpHeld = settingsDownHeld = settingsLeftHeld = settingsRightHeld = false;
+        }
+        if (settingsMenuOpen) {
+            handleSettingsMenuInput(K(GLFW_KEY_UP) || K(GLFW_KEY_W),
+                                    K(GLFW_KEY_DOWN) || K(GLFW_KEY_S),
+                                    K(GLFW_KEY_LEFT), K(GLFW_KEY_RIGHT), enterEdge,
+                                    selectionClickEdge);
+            left = right = false;
+            clearEdges();
+            return;
+        }
+    }
+
+    void initDisplaySettings() {
+#ifdef __ANDROID__
+        int width = 0, height = 0;
+        glfwGetWindowSize(win, &width, &height);
+        if (width > 0 && height > 0)
+            displayResolutions.push_back({width, height, 0});
+        displayResolutionIndex = 0;
+        fullscreen = true;
+#else
+        glfwGetWindowPos(win, &windowedX, &windowedY);
+        glfwGetWindowSize(win, &windowedWidth, &windowedHeight);
+        fullscreen = glfwGetWindowMonitor(win) != nullptr;
+
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        int modeCount = 0;
+        const GLFWvidmode* modes = monitor ? glfwGetVideoModes(monitor, &modeCount) : nullptr;
+        for (int i = 0; i < modeCount; ++i) {
+            auto found = std::find_if(displayResolutions.begin(), displayResolutions.end(),
+                [&](const ScreenResolution& resolution) {
+                    return resolution.width == modes[i].width && resolution.height == modes[i].height;
+                });
+            if (found == displayResolutions.end()) {
+                displayResolutions.push_back({modes[i].width, modes[i].height, modes[i].refreshRate});
+            } else {
+                found->refreshRate = std::max(found->refreshRate, modes[i].refreshRate);
+            }
+        }
+
+        int width = windowedWidth, height = windowedHeight;
+        if (fullscreen && monitor) {
+            const GLFWvidmode* currentMode = glfwGetVideoMode(monitor);
+            if (currentMode) {
+                width = currentMode->width;
+                height = currentMode->height;
+            }
+        }
+        if (std::none_of(displayResolutions.begin(), displayResolutions.end(),
+                [&](const ScreenResolution& resolution) {
+                    return resolution.width == width && resolution.height == height;
+                })) {
+            displayResolutions.push_back({width, height, 0});
+        }
+        std::sort(displayResolutions.begin(), displayResolutions.end(),
+            [](const ScreenResolution& a, const ScreenResolution& b) {
+                return a.width == b.width ? a.height < b.height : a.width < b.width;
+            });
+        auto current = std::find_if(displayResolutions.begin(), displayResolutions.end(),
+            [&](const ScreenResolution& resolution) {
+                return resolution.width == width && resolution.height == height;
+            });
+        displayResolutionIndex = static_cast<std::size_t>(current - displayResolutions.begin());
+#endif
+    }
+
+    bool applyDisplayResolution() {
+#ifdef __ANDROID__
+        return !displayResolutions.empty();
+#else
+        if (displayResolutions.empty() || displayResolutionIndex >= displayResolutions.size())
+            return false;
+        const ScreenResolution resolution = displayResolutions[displayResolutionIndex];
+        if (!fullscreen) {
+            windowedWidth = resolution.width;
+            windowedHeight = resolution.height;
+            glfwSetWindowSize(win, resolution.width, resolution.height);
+            return true;
+        }
+
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        int modeCount = 0;
+        const GLFWvidmode* modes = monitor ? glfwGetVideoModes(monitor, &modeCount) : nullptr;
+        const GLFWvidmode* selectedMode = nullptr;
+        for (int i = 0; i < modeCount; ++i) {
+            if (modes[i].width == resolution.width && modes[i].height == resolution.height &&
+                (!selectedMode || modes[i].refreshRate > selectedMode->refreshRate))
+                selectedMode = &modes[i];
+        }
+        if (!monitor || !selectedMode) {
+            std::fprintf(stderr, "Display settings: selected fullscreen resolution is unavailable.\n");
+            return false;
+        }
+        int monitorX = 0, monitorY = 0;
+        glfwGetMonitorPos(monitor, &monitorX, &monitorY);
+        glfwSetWindowMonitor(win, monitor, monitorX, monitorY, resolution.width,
+                             resolution.height, selectedMode->refreshRate);
+        return true;
+#endif
+    }
+
+    void setFullscreen(bool enabled) {
+#ifdef __ANDROID__
+        fullscreen = true;
+        (void)enabled;
+#else
+        if (fullscreen == enabled) return;
+        if (enabled) {
+            GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+            if (!monitor) {
+                std::fprintf(stderr, "Display settings: no primary monitor is available.\n");
+                return;
+            }
+            if (displayResolutionIndex >= displayResolutions.size() ||
+                displayResolutions[displayResolutionIndex].refreshRate <= 0) {
+                const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+                if (mode) {
+                    auto native = std::find_if(displayResolutions.begin(), displayResolutions.end(),
+                        [&](const ScreenResolution& resolution) {
+                            return resolution.width == mode->width && resolution.height == mode->height;
+                        });
+                    if (native != displayResolutions.end())
+                        displayResolutionIndex = static_cast<std::size_t>(native - displayResolutions.begin());
+                }
+            }
+            glfwGetWindowPos(win, &windowedX, &windowedY);
+            glfwGetWindowSize(win, &windowedWidth, &windowedHeight);
+            fullscreen = true;
+            if (!applyDisplayResolution()) fullscreen = false;
+        } else {
+            fullscreen = false;
+            if (displayResolutionIndex < displayResolutions.size()) {
+                const ScreenResolution resolution = displayResolutions[displayResolutionIndex];
+                windowedWidth = resolution.width;
+                windowedHeight = resolution.height;
+                glfwSetWindowMonitor(win, nullptr, windowedX, windowedY,
+                                     windowedWidth, windowedHeight, GLFW_DONT_CARE);
+            }
+        }
+#endif
+    }
+
+    int settingsRowAtCursor() const {
+        const float rowStride = SETTINGS_ROW_HEIGHT + SETTINGS_ROW_GAP;
+        const float offsetY = selectionCursorY - SETTINGS_ROWS_Y;
+        if (selectionCursorX < SETTINGS_PANEL_X || selectionCursorX > SETTINGS_PANEL_X + SETTINGS_PANEL_WIDTH ||
+            offsetY < 0.f)
+            return -1;
+        const int row = static_cast<int>(offsetY / rowStride);
+        if (row < 0 || row >= SETTINGS_ROW_COUNT ||
+            offsetY - row * rowStride > SETTINGS_ROW_HEIGHT)
+            return -1;
+        return row;
+    }
+
+    void adjustSettingsSelection(int direction) {
+        switch (settingsSelection) {
+            case 0:
+                setFullscreen(!fullscreen);
+                break;
+            case 1:
+                if (!displayResolutions.empty()) {
+                    const int count = static_cast<int>(displayResolutions.size());
+                    displayResolutionIndex = static_cast<std::size_t>(
+                        (static_cast<int>(displayResolutionIndex) + direction + count) % count);
+                    applyDisplayResolution();
+                }
+                break;
+            case 2: {
+                auto current = std::find(FRAME_LIMIT_CHOICES.begin(), FRAME_LIMIT_CHOICES.end(), settingsFrameLimit);
+                int index = current == FRAME_LIMIT_CHOICES.end() ? 0 :
+                    static_cast<int>(current - FRAME_LIMIT_CHOICES.begin());
+                const int count = static_cast<int>(FRAME_LIMIT_CHOICES.size());
+                settingsFrameLimit = FRAME_LIMIT_CHOICES[
+                    static_cast<std::size_t>((index + direction + count) % count)];
+                break;
+            }
+            case 3:
+                shadersEnabled = !shadersEnabled;
+                break;
+            case 4:
+                audio.setEnabled(!audio.enabled());
+                break;
+            case 5:
+                audio.setVolume(audio.volume() + direction * 0.05f);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void activateSettingsSelection() {
+        if (settingsSelection <= 4) {
+            adjustSettingsSelection(1);
+        } else if (settingsSelection == 6) {
+            settingsMenuOpen = false;
+            settingsUpHeld = settingsDownHeld = settingsLeftHeld = settingsRightHeld = false;
+        } else if (settingsSelection == 7) {
+            glfwSetWindowShouldClose(win, GLFW_TRUE);
+        }
+    }
+
+    void handleSettingsMenuInput(bool up, bool down, bool left, bool right,
+                                 bool enter, bool click) {
+        if (up && !settingsUpHeld)
+            settingsSelection = (settingsSelection + SETTINGS_ROW_COUNT - 1) % SETTINGS_ROW_COUNT;
+        if (down && !settingsDownHeld)
+            settingsSelection = (settingsSelection + 1) % SETTINGS_ROW_COUNT;
+        settingsUpHeld = up;
+        settingsDownHeld = down;
+
+        const int hoveredRow = settingsRowAtCursor();
+        if (hoveredRow >= 0) settingsSelection = hoveredRow;
+        if (left && !settingsLeftHeld) adjustSettingsSelection(-1);
+        if (right && !settingsRightHeld) adjustSettingsSelection(1);
+        settingsLeftHeld = left;
+        settingsRightHeld = right;
+
+        if (click && hoveredRow >= 0) {
+            if (settingsSelection == 5) {
+                const float sliderX = SETTINGS_PANEL_X + 470.f;
+                const float sliderWidth = 142.f;
+                if (selectionCursorX >= sliderX - 8.f &&
+                    selectionCursorX <= sliderX + sliderWidth + 8.f)
+                    audio.setVolume((selectionCursorX - sliderX) / sliderWidth);
+            } else {
+                activateSettingsSelection();
+            }
+        } else if (enter) {
+            activateSettingsSelection();
+        }
     }
 
     void step(float dt) {
         audio.updateMusic();
+        if (settingsMenuOpen) {
+            clearEdges();
+            return;
+        }
         if (volumeDownEdge || volumeUpEdge)
             audio.setVolume(audio.volume() + (volumeUpEdge ? 0.1f : 0.f) - (volumeDownEdge ? 0.1f : 0.f));
         if (showPrologue) {
@@ -335,6 +579,7 @@ public:
     }
 
     Color clearColor() const { return {0.05f, 0.05f, 0.1f, 1}; }
+    int frameLimit() const { return settingsFrameLimit; }
 
     void updateTitle() {
         char buf[512];
@@ -368,6 +613,10 @@ public:
         R.setShadersEnabled(shadersEnabled);
         if (showPrologue) {
             drawPrologue(R);
+#ifdef __ANDROID__
+            if (!settingsMenuOpen) drawMobileControls(R);
+#endif
+            if (settingsMenuOpen) drawSettingsMenu(R);
             return;
         }
         const BackgroundTheme& theme = backgroundThemeForLevel(level);
@@ -452,10 +701,32 @@ public:
         if (arrived) R.rect(0, 0, W, H, {0.2f, 1.f, 0.4f, 0.15f});
         if (levelFlash > 0) R.rect(0, 0, W, H, {1, 1, 1, 0.25f * levelFlash});
         if (platformSelectMode) drawPlatformSelectionOverlay(R);
+        if (settingsMenuOpen) drawSettingsMenu(R);
+#ifdef __ANDROID__
+        else drawMobileControls(R);
+#endif
     }
 
 private:
+    static constexpr std::array<int, 6> FRAME_LIMIT_CHOICES{{30, 60, 120, 240, 480, 500}};
+    static constexpr int SETTINGS_ROW_COUNT = 8;
+    static constexpr float SETTINGS_PANEL_X = W * 0.5f - 350.f;
+    static constexpr float SETTINGS_PANEL_Y = 76.f;
+    static constexpr float SETTINGS_PANEL_WIDTH = 700.f;
+    static constexpr float SETTINGS_PANEL_HEIGHT = 616.f;
+    static constexpr float SETTINGS_ROWS_Y = 184.f;
+    static constexpr float SETTINGS_ROW_HEIGHT = 48.f;
+    static constexpr float SETTINGS_ROW_GAP = 6.f;
+
     Audio audio;
+    std::vector<ScreenResolution> displayResolutions;
+    std::size_t displayResolutionIndex = 0;
+    int settingsFrameLimit = 500;
+    int settingsSelection = 0;
+    int windowedX = 0, windowedY = 0, windowedWidth = 0, windowedHeight = 0;
+    bool settingsMenuOpen = false, fullscreen = false;
+    bool settingsUpHeld = false, settingsDownHeld = false;
+    bool settingsLeftHeld = false, settingsRightHeld = false;
     bool left = false, right = false, jumpHeld = false, downHeld = false, rHeld = false, enterHeld = false, carHeld = false, fireHeld = false, flamethrowerHeld = false, netHeld = false, catapultHeld = false, platformPullHeld = false, bridgeHeld = false, rocketHeld = false, transformHeld = false, slowTimeHeld = false, selectionClickHeld = false, escapeHeld = false, volumeDownHeld = false, volumeUpHeld = false;
     bool jumpEdge = false, downEdge = false, rEdge = false, enterEdge = false, carEdge = false, fireEdge = false, flamethrowerEdge = false, netEdge = false, catapultEdge = false, platformPullEdge = false, bridgeEdge = false, rocketEdge = false, transformEdge = false, slowTimeEdge = false, selectionClickEdge = false, escapeEdge = false, volumeDownEdge = false, volumeUpEdge = false;
     void clearEdges() { jumpEdge = downEdge = rEdge = enterEdge = carEdge = fireEdge = flamethrowerEdge = netEdge = catapultEdge = platformPullEdge = bridgeEdge = rocketEdge = transformEdge = slowTimeEdge = selectionClickEdge = escapeEdge = volumeDownEdge = volumeUpEdge = false; levelCheatEdge = 0; }
@@ -3256,6 +3527,114 @@ private:
                          {0.9f, 0.93f, 1.f, alpha});
     }
 
+    void drawSettingsMenu(Renderer& R) const {
+        R.rect(0.f, 0.f, W, H, {0.008f, 0.014f, 0.035f, 0.78f});
+        R.rect(SETTINGS_PANEL_X, SETTINGS_PANEL_Y, SETTINGS_PANEL_WIDTH,
+               SETTINGS_PANEL_HEIGHT, {0.018f, 0.03f, 0.075f, 0.98f});
+        R.rect(SETTINGS_PANEL_X, SETTINGS_PANEL_Y, SETTINGS_PANEL_WIDTH, 4.f,
+               {0.3f, 0.78f, 1.f, 1.f});
+        drawPrologueText(R, "SETTINGS", SETTINGS_PANEL_X + 30.f, SETTINGS_PANEL_Y + 28.f,
+                         3.f, SETTINGS_PANEL_WIDTH - 60.f, 26.f, {0.9f, 0.95f, 1.f, 1.f});
+        drawPrologueText(R, "ESC TO RESUME", SETTINGS_PANEL_X + 32.f, SETTINGS_PANEL_Y + 68.f,
+                         1.4f, SETTINGS_PANEL_WIDTH - 64.f, 18.f, {0.58f, 0.7f, 0.84f, 1.f});
+
+        static constexpr std::array<const char*, SETTINGS_ROW_COUNT> labels{{
+            "DISPLAY MODE", "RESOLUTION", "FRAME LIMIT", "SHADERS",
+            "SOUND", "MASTER VOLUME", "RESUME GAME", "QUIT GAME"
+        }};
+        for (int i = 0; i < SETTINGS_ROW_COUNT; ++i) {
+            const float rowY = SETTINGS_ROWS_Y + i * (SETTINGS_ROW_HEIGHT + SETTINGS_ROW_GAP);
+            const bool selected = i == settingsSelection;
+            const Color rowColor = selected
+                ? Color{0.12f, 0.25f, 0.4f, 0.98f}
+                : Color{0.035f, 0.06f, 0.12f, 0.94f};
+            const Color textColor = selected
+                ? Color{0.94f, 0.98f, 1.f, 1.f}
+                : Color{0.72f, 0.8f, 0.9f, 1.f};
+            R.rect(SETTINGS_PANEL_X + 22.f, rowY, SETTINGS_PANEL_WIDTH - 44.f,
+                   SETTINGS_ROW_HEIGHT, rowColor);
+            if (selected)
+                R.rect(SETTINGS_PANEL_X + 22.f, rowY, 4.f, SETTINGS_ROW_HEIGHT,
+                       {0.35f, 0.84f, 1.f, 1.f});
+            drawPrologueText(R, labels[i], SETTINGS_PANEL_X + 42.f, rowY + 15.f,
+                             1.8f, 330.f, 18.f, textColor);
+
+            char value[48]{};
+            switch (i) {
+                case 0:
+                    std::snprintf(value, sizeof value, "%s", fullscreen ? "FULLSCREEN" : "WINDOWED");
+                    break;
+                case 1:
+                    if (displayResolutionIndex < displayResolutions.size())
+                        std::snprintf(value, sizeof value, "%d X %d",
+                                      displayResolutions[displayResolutionIndex].width,
+                                      displayResolutions[displayResolutionIndex].height);
+                    break;
+                case 2:
+                    std::snprintf(value, sizeof value, "%d FPS", settingsFrameLimit);
+                    break;
+                case 3:
+                    std::snprintf(value, sizeof value, "%s", shadersEnabled ? "ON" : "OFF");
+                    break;
+                case 4:
+                    std::snprintf(value, sizeof value, "%s", audio.enabled() ? "ON" : "OFF");
+                    break;
+                case 5: {
+                    const float sliderX = SETTINGS_PANEL_X + 470.f;
+                    const float sliderY = rowY + 20.f;
+                    const float sliderWidth = 142.f;
+                    R.rect(sliderX, sliderY, sliderWidth, 8.f, {0.f, 0.f, 0.f, 0.8f});
+                    R.rect(sliderX, sliderY, sliderWidth * audio.volume(), 8.f,
+                           {0.35f, 0.85f, 1.f, 1.f});
+                    R.rect(sliderX + sliderWidth * audio.volume() - 4.f, sliderY - 4.f,
+                           8.f, 16.f, {0.95f, 0.98f, 1.f, 1.f});
+                    std::snprintf(value, sizeof value, "%d",
+                                  static_cast<int>(std::lround(audio.volume() * 100.f)));
+                    break;
+                }
+                default:
+                    break;
+            }
+            if (value[0] != '\0')
+                drawPrologueText(R, value, SETTINGS_PANEL_X + 430.f, rowY + 15.f,
+                                 1.8f, 238.f, 18.f, textColor);
+        }
+        drawPrologueText(R, "UP DOWN MOVE  LEFT RIGHT CHANGE  ENTER SELECT  ESC CLOSE",
+                         SETTINGS_PANEL_X + 28.f, SETTINGS_PANEL_Y + SETTINGS_PANEL_HEIGHT - 32.f,
+                         1.25f, SETTINGS_PANEL_WIDTH - 56.f, 16.f,
+                         {0.58f, 0.7f, 0.84f, 1.f});
+    }
+
+#ifdef __ANDROID__
+    void drawMobileControls(Renderer& R) const {
+        const Color panel{0.015f, 0.03f, 0.08f, 0.48f};
+        const Color edge{0.55f, 0.78f, 1.f, 0.68f};
+        const Color label{0.9f, 0.95f, 1.f, 0.9f};
+        auto button = [&](float x, float y, float w, float h,
+                          std::string_view text, float scale = 1.5f) {
+            R.rect(x, y, w, h, panel);
+            R.rect(x, y, w, 2.f, edge);
+            R.rect(x, y + h - 2.f, w, 2.f, edge);
+            drawPrologueText(R, text, x + 7.f, y + (h - scale * 7.f) * 0.5f,
+                             scale, w - 14.f, scale * 8.f, label);
+        };
+
+        const float padY = H - 148.f;
+        button(18.f, padY, 112.f, 112.f, "LEFT", 1.7f);
+        button(144.f, padY, 112.f, 112.f, "RIGHT", 1.55f);
+        button(18.f, H - 270.f, 238.f, 90.f, "DROP", 1.8f);
+        button(W - 292.f, H - 270.f, 122.f, 105.f, "SABER", 1.7f);
+        button(W - 158.f, H - 158.f, 140.f, 122.f, "JUMP", 2.f);
+
+        static constexpr std::array<std::string_view, 10> actionLabels{{
+            "C", "F", "G", "B", "T", "H", "V", "Y", "X", "Z"
+        }};
+        for (std::size_t i = 0; i < actionLabels.size(); ++i)
+            button(260.f + static_cast<float>(i) * 58.f, H - 84.f,
+                   52.f, 64.f, actionLabels[i], 1.7f);
+    }
+#endif
+
     void drawHUD(Renderer& R) {
         const int elapsedSeconds = static_cast<int>(levelElapsedTime);
         char timerLabel[24];
@@ -3386,8 +3765,10 @@ private:
         drawKeyBadge(R, 989, 'R');
         R.rect(1000, 55, 5, 8, {0.9f, 0.92f, 1.f, 1.f});
         R.rect(1005, 51, 6, 16, {0.9f, 0.92f, 1.f, 1.f});
-        R.rect(1014, 53, 2, 12, audio.volume() > 0.f ? Color{0.9f, 0.92f, 1.f, 1.f} : Color{0.35f, 0.38f, 0.46f, 1.f});
-        R.rect(1020, 55, 2, 8, audio.volume() > 0.f ? Color{0.9f, 0.92f, 1.f, 1.f} : Color{0.35f, 0.38f, 0.46f, 1.f});
+        const Color volumeIcon = audio.enabled() && audio.volume() > 0.f
+            ? Color{0.9f, 0.92f, 1.f, 1.f} : Color{0.35f, 0.38f, 0.46f, 1.f};
+        R.rect(1014, 53, 2, 12, volumeIcon);
+        R.rect(1020, 55, 2, 8, volumeIcon);
         R.rect(VOLUME_SLIDER_X, 54, VOLUME_SLIDER_W, 8, {0.f, 0.f, 0.f, 0.65f});
         R.rect(VOLUME_SLIDER_X, 54, VOLUME_SLIDER_W * audio.volume(), 8, {0.35f, 0.85f, 1.f, 1.f});
         R.rect(VOLUME_SLIDER_X + VOLUME_SLIDER_W * audio.volume() - 4, 50, 8, 16, {1.f, 1.f, 1.f, 1.f});
@@ -3463,5 +3844,6 @@ void Game::init(GLFWwindow* window) { impl->init(window); }
 void Game::input() { impl->input(); }
 void Game::step(float dt) { impl->step(dt); }
 Color Game::clearColor() const { return impl->clearColor(); }
+int Game::frameLimit() const { return impl->frameLimit(); }
 void Game::updateTitle() { impl->updateTitle(); }
 void Game::draw(Renderer& renderer) { impl->draw(renderer); }

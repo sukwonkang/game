@@ -1,5 +1,12 @@
+#ifndef __ANDROID__
 #define GLFW_INCLUDE_VULKAN
+#endif
 #include "renderer.h"
+
+#ifdef __ANDROID__
+#include <android/asset_manager.h>
+#include <android/native_window.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -9,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -38,8 +46,12 @@ struct Vertex { float x, y; float r, g, b, a, effect; };
 class Renderer::Impl {
 public:
     GLFWwindow* win = nullptr;
+#ifdef __ANDROID__
+    GLFWwindow windowStorage{};
+#endif
 
     void init() {
+#ifndef __ANDROID__
         if (!glfwInit()) { std::fprintf(stderr, "glfwInit failed\n"); std::exit(1); }
         if (!glfwVulkanSupported()) { std::fprintf(stderr, "Vulkan not supported by GLFW/driver\n"); std::exit(1); }
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -59,8 +71,28 @@ public:
         glfwSetFramebufferSizeCallback(win, [](GLFWwindow* w, int, int) {
             ((Impl*)glfwGetWindowUserPointer(w))->resized = true;
         });
+#endif
+        initVulkan();
+    }
+
+#ifdef __ANDROID__
+    void init(android_app* app) {
+        windowStorage.app = app;
+        win = &windowStorage;
+        androidPlatformSetWindow(win);
+        initVulkan();
+    }
+#endif
+
+    void initVulkan() {
         createInstance();
+#ifdef __ANDROID__
+        VkAndroidSurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+        surfaceInfo.window = win->app->window;
+        VK_CHECK(vkCreateAndroidSurfaceKHR(inst, &surfaceInfo, nullptr, &surf));
+#else
         VK_CHECK(glfwCreateWindowSurface(inst, win, nullptr, &surf));
+#endif
         pickPhysicalDevice();
         createDevice();
         createSwapchain();
@@ -183,8 +215,13 @@ public:
         vkDestroyDevice(dev, nullptr);
         vkDestroySurfaceKHR(inst, surf, nullptr);
         vkDestroyInstance(inst, nullptr);
+#ifndef __ANDROID__
         glfwDestroyWindow(win);
         glfwTerminate();
+#else
+        androidPlatformSetWindow(nullptr);
+        win = nullptr;
+#endif
     }
 
 private:
@@ -223,8 +260,16 @@ private:
         VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         ai.pApplicationName = "VkJumper";
         ai.apiVersion = VK_API_VERSION_1_0;
+#ifdef __ANDROID__
+        const char* exts[] = {
+            VK_KHR_SURFACE_EXTENSION_NAME,
+            VK_KHR_ANDROID_SURFACE_EXTENSION_NAME
+        };
+        constexpr uint32_t cnt = static_cast<uint32_t>(std::size(exts));
+#else
         uint32_t cnt = 0;
         const char** exts = glfwGetRequiredInstanceExtensions(&cnt);
+#endif
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ci.pApplicationInfo = &ai;
         ci.enabledExtensionCount = cnt;
@@ -419,6 +464,22 @@ private:
     }
 
     VkShaderModule loadShader(const std::string& name) {
+#ifdef __ANDROID__
+        AAssetManager* assets = win->app->activity->assetManager;
+        const std::string assetPath = "shaders/" + name;
+        AAsset* asset = AAssetManager_open(assets, assetPath.c_str(), AASSET_MODE_BUFFER);
+        if (!asset) {
+            std::fprintf(stderr, "Could not open Android shader asset %s\n", assetPath.c_str());
+            std::exit(1);
+        }
+        std::vector<char> code(static_cast<std::size_t>(AAsset_getLength(asset)));
+        const int bytesRead = AAsset_read(asset, code.data(), code.size());
+        AAsset_close(asset);
+        if (bytesRead != static_cast<int>(code.size())) {
+            std::fprintf(stderr, "Could not read Android shader asset %s\n", assetPath.c_str());
+            std::exit(1);
+        }
+#else
         std::filesystem::path executablePath;
 #ifdef _WIN32
         std::vector<wchar_t> path(MAX_PATH);
@@ -439,6 +500,7 @@ private:
 #endif
         auto dir = executablePath.parent_path() / "shaders";
         auto code = readFile((dir / name).string());
+#endif
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         ci.codeSize = code.size();
         ci.pCode = reinterpret_cast<const uint32_t*>(code.data());
@@ -606,6 +668,12 @@ void Renderer::init() {
     impl->init();
     win = impl->win;
 }
+#ifdef __ANDROID__
+void Renderer::init(android_app* app) {
+    impl->init(app);
+    win = impl->win;
+}
+#endif
 
 bool Renderer::beginFrame() { return impl->beginFrame(); }
 void Renderer::endFrame(Color clear) { impl->endFrame(clear); }

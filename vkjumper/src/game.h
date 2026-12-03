@@ -15,6 +15,7 @@ public:
     void input();
     void step(float dt);
     Color clearColor() const;
+    int frameLimit() const;
     void updateTitle();
     void draw(Renderer& renderer);
 

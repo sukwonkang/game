@@ -10,12 +10,17 @@ Jumpers pause off-screen and only pursue when you get close. The camera only fol
     cmake -B build && cmake --build build -j
     ./build/vkjumper
 
+## Android
+An Android Vulkan build is provided in `android/`. Open that folder in Android Studio and build/install the `app` configuration. It targets landscape ARM64 devices with Android 7.0 (API 24) or newer and requires a Vulkan-capable graphics driver. Touch controls are shown in-game; use Android Back to open/close Settings. OpenAL Soft is fetched and built as part of the Android CMake configuration.
+
 ## Controls
 Press Enter or Space to advance through the four opening prologue pages; the final page begins the game.
 Set `SHOW_PREQUEL` in `src/game.cpp` to `false` to skip all four pages.
 
 A/D or arrows = move | Space/W/Up = jump | S/Down = drop through | R = glowing saber slash (only while jumping; short range, cooldown) | C = summon a one-use space car | Y = one-use rocket ride | F = one-use fire shot | X = one-use 4-second flamethrower | G = one-use net grapple | B = one-use catapult | H = one-use rope pull | V = one-use temporary bridge | T = pause and choose a platform type | Z = one-use 5-second slow time; the player stays at normal speed
-Enter = retry after game over | Esc = quit | Mouse: click/drag the HUD volume slider to adjust audio; click the SHADERS ON/OFF button to toggle visual shader effects | -/= or keypad -/+ = adjust audio volume. Stomp Jumpers from above to defeat them (+100); armored types need extra stomps.
+Enter = retry after game over | Esc = open/close Settings | Mouse: click/drag the HUD volume slider to adjust audio; click the SHADERS ON/OFF button to toggle visual shader effects | -/= or keypad -/+ = adjust audio volume. Stomp Jumpers from above to defeat them (+100); armored types need extra stomps.
+
+Settings menu: use Up/Down to choose an option, Left/Right to change it, and Enter to select. Set fullscreen/windowed mode and a resolution supported by your display, choose a 30/60/120/240/480/500 FPS cap, toggle shaders and sound, adjust master volume, resume, or quit. Opening Settings pauses gameplay.
 
 Level-select cheat: press 1–9 to start a fresh run at that level; press 0 for level 10. Keypad digits work too.
 
