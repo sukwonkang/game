@@ -1,4 +1,0 @@
-# Hashes of file build rules.
-a3206c350be3bd90a3b25502dfe636e1 CMakeFiles/shaders
-ed96bef6ce7693792e69b0fd0548aefc shaders/quad.frag.spv
-9c9812131b1f1082d6aa2760c27f29f6 shaders/quad.vert.spv
