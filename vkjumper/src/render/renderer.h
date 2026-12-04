@@ -20,6 +20,15 @@ struct Color {
     float r, g, b, a;
 };
 
+enum class SurfaceMaterial {
+    PlayerArmor,
+    CreatureHide,
+    Stone,
+    Metal,
+    Ice,
+    Energy
+};
+
 class Renderer {
 public:
     GLFWwindow* win = nullptr;
@@ -36,9 +45,13 @@ public:
     bool beginFrame();
     void endFrame(Color clear);
     void quad(float x, float y, float w, float h, Color top, Color bot);
+    void materialQuad(float x, float y, float w, float h, Color top, Color bot,
+                      SurfaceMaterial material);
     void background(Color top, Color bot, float time);
     void setShadersEnabled(bool enabled);
     void rect(float x, float y, float w, float h, Color c);
+    void materialRect(float x, float y, float w, float h, Color color,
+                      SurfaceMaterial material);
     void cleanup();
 
 private:

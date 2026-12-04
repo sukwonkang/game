@@ -5,6 +5,9 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#ifdef __ANDROID__
+#include <chrono>
+#endif
 #include <limits>
 #include <random>
 #include <string_view>
@@ -130,6 +133,21 @@ struct EnemyProjectile {
 struct BloodParticle {
     float x = 0, y = 0, vx = 0, vy = 0, life = 0, maxLife = 0, size = 0;
     Color color{};
+};
+
+enum class FallingObjectType { BOMB, POWERUP };
+
+struct FallingObject {
+    FallingObjectType type = FallingObjectType::BOMB;
+    PowerType power = POWER_NONE;
+    float x = 0, y = 0, vx = 0, vy = 0, size = 18.f;
+    float fuse = 0, lifetime = 0, spin = 0, platformOffsetX = 0;
+    int ground = -1;
+    bool landed = false;
+};
+
+struct BlastEffect {
+    float x = 0, y = 0, radius = 0, lifetime = 0;
 };
 
 static const BackgroundTheme& backgroundThemeForLevel(int level) {
@@ -533,6 +551,7 @@ public:
         bool wasInTransit = carRiding || rocketRiding || netActive || catapultActive;
         updatePlayer(dt);
         wasInTransit = wasInTransit || carRiding || rocketRiding || netActive || catapultActive;
+        updateFallingObjects(worldDt, !wasInTransit && !over && !arrived);
         if (!over && !arrived) {
             updateJumperRespawns(worldDt);
             if (!wasInTransit) updateRivalEncounter(worldDt);
@@ -614,6 +633,7 @@ public:
         if (showPrologue) {
             drawPrologue(R);
 #ifdef __ANDROID__
+            drawMobileFps(R);
             if (!settingsMenuOpen) drawMobileControls(R);
 #endif
             if (settingsMenuOpen) drawSettingsMenu(R);
@@ -660,6 +680,7 @@ public:
             drawJumper(R, j);
         }
         for (const EnemyProjectile& projectile : enemyProjectiles) drawEnemyProjectile(R, projectile);
+        drawFallingObjects(R);
         if (carRiding) drawSpacecar(R);
         if (netActive) drawNetGrapple(R);
         if (platformPullActive) drawPlatformPullRope(R);
@@ -704,6 +725,7 @@ public:
         if (settingsMenuOpen) drawSettingsMenu(R);
 #ifdef __ANDROID__
         else drawMobileControls(R);
+        drawMobileFps(R);
 #endif
     }
 
@@ -719,6 +741,10 @@ private:
     static constexpr float SETTINGS_ROW_GAP = 6.f;
 
     Audio audio;
+#ifdef __ANDROID__
+    int fpsFrameCount = 0, displayedFps = 0;
+    std::chrono::steady_clock::time_point fpsSampleStart = std::chrono::steady_clock::now();
+#endif
     std::vector<ScreenResolution> displayResolutions;
     std::size_t displayResolutionIndex = 0;
     int settingsFrameLimit = 500;
@@ -743,11 +769,14 @@ private:
     std::vector<Fireball> flameShots;
     std::vector<EnemyProjectile> enemyProjectiles;
     std::vector<BloodParticle> bloodParticles;
+    std::vector<FallingObject> fallingObjects;
+    std::vector<BlastEffect> blastEffects;
     Actor pl;
     float worldW = 6000.f, camX = 0, camY = 0;
     float backdropWidth = W, backdropHeight = H;
     float coyote = 0, jbuf = 0, invuln = 0, arrivedTimer = 0;
     float health = MAX_PLAYER_HEALTH, damageSoundTimer = 0;
+    float fallingSpawnTimer = 2.2f;
     float shieldTimer = 0, speedTimer = 0, jumpTimer = 0, parachuteTimer = 0, slowTimer = 0;
     float freezeTimer = 0, poisonTimer = 0, poisonTickTimer = 0;
     float carRideTime = 0, carStartX = 0, carStartY = 0, carTargetX = 0, carTargetY = 0;
@@ -856,6 +885,9 @@ private:
         slowTimeTimer = 0.f;
         worldTime = 0.f;
         levelElapsedTime = 0.f;
+        fallingObjects.clear();
+        blastEffects.clear();
+        fallingSpawnTimer = 2.2f;
         audio.startMusic(level);
         arrived = false; invuln = 0; health = MAX_PLAYER_HEALTH; damageSoundTimer = 0;
         rivalSpawnedThisLevel = false; rivalSpawnTryTimer = 0; rivalMessageTimer = 0;
@@ -1118,6 +1150,183 @@ private:
             h.x = h.baseX + std::sin(worldTime * h.speed + h.phase) * h.amp;
             h.y += rise * dt;
             if (h.y > WH + 60.f) h.y = 120.f + rf(0.f, 220.f);
+        }
+    }
+
+    void spawnFallingObject() {
+        if (fallingObjects.size() >= 12) return;
+        FallingObject object;
+        object.x = std::clamp(pl.x + rf(-W * 0.45f, W * 0.45f), 24.f, worldW - 24.f);
+        object.y = std::min(WH - 70.f, camY + H + rf(40.f, 110.f));
+        object.vx = rf(-55.f, 55.f);
+        object.vy = -rf(15.f, 65.f);
+        object.spin = rf(0.f, 2.f * PI_F);
+        if (rf(0.f, 1.f) < 0.38f) {
+            object.type = FallingObjectType::BOMB;
+            object.size = 22.f;
+            object.fuse = 1.15f;
+            object.lifetime = 9.f;
+        } else {
+            object.type = FallingObjectType::POWERUP;
+            object.power = static_cast<PowerType>(1 + rng() % 5);
+            object.size = 24.f;
+            object.lifetime = 16.f;
+        }
+        fallingObjects.push_back(object);
+    }
+
+    void spawnBlastParticles(float x, float y) {
+        constexpr Color shades[] = {
+            {1.f, 0.22f, 0.035f, 1.f},
+            {1.f, 0.62f, 0.08f, 1.f},
+            {0.72f, 0.08f, 0.025f, 1.f}
+        };
+        for (int i = 0; i < 20 && bloodParticles.size() < 180; i++) {
+            const float angle = rf(0.f, 2.f * PI_F);
+            const float speed = rf(100.f, 430.f);
+            const float maxLife = rf(0.25f, 0.58f);
+            bloodParticles.push_back({
+                x, y, std::cos(angle) * speed, std::sin(angle) * speed,
+                maxLife, maxLife, rf(3.f, 7.f), shades[rng() % 3]
+            });
+        }
+    }
+
+    void explodeFallingBomb(const FallingObject& object, bool canDamagePlayer) {
+        constexpr float blastRadius = 112.f;
+        blastEffects.push_back({object.x, object.y, blastRadius, 0.38f});
+        spawnBlastParticles(object.x, object.y);
+        if (!canDamagePlayer || over || arrived) return;
+
+        const float dx = pl.x - object.x;
+        const float dy = pl.y + pl.h * 0.5f - object.y;
+        const float distance = std::sqrt(dx * dx + dy * dy);
+        if (distance > blastRadius || invuln > 0.f) return;
+        if (shieldTimer > 0.f) {
+            hitPlayer();
+            return;
+        }
+
+        const float damage = 40.f * (1.f - 0.3f * distance / blastRadius);
+        health = std::max(0.f, health - damage * incomingDamageScale());
+        pl.vx = (dx >= 0.f ? 1.f : -1.f) * 360.f;
+        pl.vy = std::max(pl.vy, 360.f);
+        pl.grounded = false;
+        pl.ground = -1;
+        if (damageSoundTimer <= 0.f) {
+            audio.play(SoundEffect::Damage);
+            damageSoundTimer = 0.55f;
+        }
+        spawnBloodBurst(health <= 0.f ? 14 : 8);
+        if (health <= 0.f) loseLife();
+    }
+
+    void collectPowerup(PowerType power) {
+        if (power == POWER_NONE) return;
+        audio.play(SoundEffect::Powerup);
+        if (power == POWER_SHIELD) shieldTimer = std::max(shieldTimer, 10.f);
+        else if (power == POWER_SPEED) speedTimer = std::max(speedTimer, 8.f);
+        else if (power == POWER_JUMP) jumpTimer = std::max(jumpTimer, 8.f);
+        else if (power == POWER_PARACHUTE) parachuteTimer = std::max(parachuteTimer, 8.f);
+        else if (power == POWER_HEALTH) health = std::min(MAX_PLAYER_HEALTH, health + 30.f);
+        bonus += 50;
+    }
+
+    void updateFallingObjects(float dt, bool collideWithPlayer) {
+        if (dt <= 0.f) return;
+        fallingSpawnTimer -= dt;
+        if (fallingSpawnTimer <= 0.f && !over && !arrived) {
+            spawnFallingObject();
+            const float interval = std::max(2.6f, rf(4.8f, 7.2f) - level * 0.2f);
+            fallingSpawnTimer += interval;
+        }
+
+        for (std::size_t i = 0; i < blastEffects.size();) {
+            blastEffects[i].lifetime -= dt;
+            if (blastEffects[i].lifetime <= 0.f) {
+                blastEffects.erase(blastEffects.begin() + i);
+                continue;
+            }
+            ++i;
+        }
+
+        for (std::size_t i = 0; i < fallingObjects.size();) {
+            FallingObject& object = fallingObjects[i];
+            object.lifetime -= dt;
+            if (object.lifetime <= 0.f) {
+                fallingObjects.erase(fallingObjects.begin() + i);
+                continue;
+            }
+
+            if (object.landed && object.ground >= 0 &&
+                object.ground < static_cast<int>(plats.size()) &&
+                plats[object.ground].solid) {
+                const Platform& platform = plats[object.ground];
+                object.x = platform.x + object.platformOffsetX;
+                object.y = platformSurfaceY(platform, object.x) + object.size * 0.5f;
+            } else {
+                object.landed = false;
+                object.ground = -1;
+                const float previousY = object.y;
+                object.vy -= 520.f * dt;
+                object.vx *= std::exp(-0.45f * dt);
+                object.x += object.vx * dt;
+                object.y += object.vy * dt;
+                object.spin += dt * (object.vx >= 0.f ? 2.2f : -2.2f);
+                object.x = std::clamp(object.x, object.size * 0.5f, worldW - object.size * 0.5f);
+
+                if (object.vy <= 0.f) {
+                    for (int platformIndex = 0; platformIndex < static_cast<int>(plats.size()); platformIndex++) {
+                        const Platform& platform = plats[platformIndex];
+                        if (!platform.solid ||
+                            object.x + object.size * 0.35f <= platform.x ||
+                            object.x - object.size * 0.35f >= platform.x + platform.w)
+                            continue;
+                        const float oldSurface = platformSurfaceY(platform, object.x, true);
+                        const float surface = platformSurfaceY(platform, object.x);
+                        if (previousY - object.size * 0.5f >= oldSurface - 1.f &&
+                            object.y - object.size * 0.5f <= surface) {
+                            object.y = surface + object.size * 0.5f;
+                            object.vy = 0.f;
+                            object.vx = 0.f;
+                            object.landed = true;
+                            object.ground = platformIndex;
+                            object.platformOffsetX = object.x - platform.x;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (object.y < LAVA_Y) {
+                if (object.type == FallingObjectType::BOMB)
+                    explodeFallingBomb(object, false);
+                fallingObjects.erase(fallingObjects.begin() + i);
+                continue;
+            }
+
+            const bool touchingPlayer = collideWithPlayer &&
+                std::fabs(pl.x - object.x) < pl.w * 0.5f + object.size * 0.5f &&
+                std::fabs(pl.y + pl.h * 0.5f - object.y) < pl.h * 0.5f + object.size * 0.5f;
+            if (touchingPlayer && object.type == FallingObjectType::POWERUP) {
+                collectPowerup(object.power);
+                fallingObjects.erase(fallingObjects.begin() + i);
+                continue;
+            }
+            if (touchingPlayer && object.type == FallingObjectType::BOMB) {
+                explodeFallingBomb(object, collideWithPlayer);
+                fallingObjects.erase(fallingObjects.begin() + i);
+                continue;
+            }
+            if (object.type == FallingObjectType::BOMB && object.landed) {
+                object.fuse -= dt;
+                if (object.fuse <= 0.f) {
+                    explodeFallingBomb(object, collideWithPlayer);
+                    fallingObjects.erase(fallingObjects.begin() + i);
+                    continue;
+                }
+            }
+            ++i;
         }
     }
 
@@ -2585,14 +2794,8 @@ private:
                 if (totalCoins % 20 == 0 && lives < 6) lives++;
             }
             if (p.power != POWER_NONE && collected) {
-                audio.play(SoundEffect::Powerup);
-                if (p.power == POWER_SHIELD) shieldTimer = std::max(shieldTimer, 10.f);
-                else if (p.power == POWER_SPEED) speedTimer = std::max(speedTimer, 8.f);
-                else if (p.power == POWER_JUMP) jumpTimer = std::max(jumpTimer, 8.f);
-                else if (p.power == POWER_PARACHUTE) parachuteTimer = std::max(parachuteTimer, 8.f);
-                else if (p.power == POWER_HEALTH) health = std::min(MAX_PLAYER_HEALTH, health + 30.f);
+                collectPowerup(p.power);
                 p.power = POWER_NONE;
-                bonus += 50;
             }
         }
     }
@@ -2758,6 +2961,61 @@ private:
         }
     }
 
+    void drawFallingObjects(Renderer& R) const {
+        for (const FallingObject& object : fallingObjects) {
+            const float cx = object.x - camX;
+            const float cy = SY(object.y);
+            if (cx < -40.f || cx > W + 40.f || cy < -50.f || cy > H + 50.f) continue;
+
+            if (object.type == FallingObjectType::POWERUP) {
+                for (int trail = 2; trail >= 0; trail--) {
+                    const float alpha = 0.12f + (2 - trail) * 0.08f;
+                    const float offset = object.size * (0.55f + trail * 0.45f);
+                    R.rect(cx - 2.f, cy + offset, 4.f, 7.f,
+                           {0.6f, 0.8f, 1.f, alpha});
+                }
+                Platform icon;
+                icon.x = object.x - 60.f;
+                icon.w = 120.f;
+                icon.y = object.y - 55.f;
+                icon.power = object.power;
+                drawPowerup(R, icon);
+                continue;
+            }
+
+            const float blink = 0.55f + 0.45f * std::sin(worldTime * 18.f + object.spin);
+            R.rect(cx - 13.f, cy - 12.f, 26.f, 26.f, {1.f, 0.18f, 0.025f, 0.16f * blink});
+            R.quad(cx - 9.f, cy - 9.f, 18.f, 18.f,
+                   {0.22f, 0.025f, 0.035f, 1.f}, {0.78f, 0.055f, 0.035f, 1.f});
+            R.rect(cx - 5.f, cy - 6.f, 4.f, 3.f, {1.f, 0.45f, 0.25f, 0.9f});
+            R.rect(cx + 2.f, cy + 6.f, 7.f, 3.f, {0.3f, 0.3f, 0.34f, 1.f});
+            R.rect(cx + 6.f, cy + 8.f, 3.f, 6.f, {1.f, 0.75f, 0.18f, blink});
+            if (object.landed && object.fuse < 0.45f && blink > 0.65f)
+                R.rect(cx - 16.f, cy - 16.f, 32.f, 2.f, {1.f, 0.75f, 0.15f, blink});
+        }
+
+        for (const BlastEffect& blast : blastEffects) {
+            const float progress = 1.f - std::clamp(blast.lifetime / 0.38f, 0.f, 1.f);
+            const float radius = blast.radius * progress;
+            const float cx = blast.x - camX;
+            const float cy = SY(blast.y);
+            const float alpha = 1.f - progress;
+            if (cx < -radius - 20.f || cx > W + radius + 20.f ||
+                cy < -radius - 20.f || cy > H + radius + 20.f) continue;
+            R.rect(cx - radius, cy - 3.f, radius * 2.f, 6.f,
+                   {1.f, 0.32f, 0.035f, 0.42f * alpha});
+            R.rect(cx - 3.f, cy - radius, 6.f, radius * 2.f,
+                   {1.f, 0.72f, 0.12f, 0.42f * alpha});
+            for (int ray = 0; ray < 12; ray++) {
+                const float angle = ray * (2.f * PI_F / 12.f);
+                const float x = cx + std::cos(angle) * radius * 0.78f;
+                const float y = cy - std::sin(angle) * radius * 0.78f;
+                R.rect(x - 3.f, y - 3.f, 6.f, 6.f,
+                       {1.f, ray % 2 ? 0.3f : 0.72f, 0.06f, alpha});
+            }
+        }
+    }
+
     void drawPlatform(Renderer& R, const Platform& p) {
         float sx = p.x - camX;
         if (sx > W + 10 || sx + p.w < -10) return;
@@ -2792,12 +3050,36 @@ private:
         if (p.flash > 0 && p.t == P_TELEPORT) top = {1, 1, 1, 1};
         top.a = a; body.a = a;
         sx += jx; sy += jy;
+        SurfaceMaterial surface = SurfaceMaterial::Stone;
+        switch (p.t) {
+            case P_CAR_PLATFORM:
+            case P_PRISON:
+            case P_CONVEYOR:
+            case P_MOVING:
+            case P_SPIKE:
+            case P_BRIDGE:
+            case P_TILTING:
+                surface = SurfaceMaterial::Metal;
+                break;
+            case P_SPRING:
+            case P_TELEPORT:
+            case P_BLINK:
+            case P_CHECKPOINT:
+                surface = SurfaceMaterial::Energy;
+                break;
+            case P_ICE:
+                surface = SurfaceMaterial::Ice;
+                break;
+            default:
+                break;
+        }
         if (p.t == P_TILTING) {
             for (float x = 0; x < p.w; x += 10.f) {
                 const float segmentWidth = std::min(10.f, p.w - x);
                 const float segmentY = SY(platformSurfaceY(p, p.x + x + segmentWidth * 0.5f)) + jy;
-                R.rect(sx + x, segmentY, segmentWidth + 0.5f, 6.f, top);
-                R.rect(sx + x, segmentY + 6.f, segmentWidth + 0.5f, 12.f, body);
+                R.materialRect(sx + x, segmentY, segmentWidth + 0.5f, 6.f, top, surface);
+                R.materialRect(sx + x, segmentY + 6.f, segmentWidth + 0.5f, 12.f,
+                               body, SurfaceMaterial::Metal);
                 if (std::fmod(x, 30.f) < 10.f)
                     R.rect(sx + x + segmentWidth * 0.5f - 2.f, segmentY + 8.f, 4.f, 4.f,
                            {0.96f, 0.62f, 0.24f, a});
@@ -2807,8 +3089,13 @@ private:
             R.rect(sx + p.w * 0.5f - 2.f, hingeY + 2.f, 4.f, 4.f, {1.f, 0.78f, 0.30f, a});
             return;
         }
-        R.rect(sx, sy, p.w, 6, top);
-        R.rect(sx, sy + 6, p.w, p.fixed ? 40.f : 12.f, body);
+        R.materialRect(sx, sy, p.w, 6.f, top, surface);
+        R.materialRect(sx, sy + 6.f, p.w, p.fixed ? 40.f : 12.f, body,
+                       p.fixed ? surface : SurfaceMaterial::Stone);
+        for (float x = 12.f; x < p.w - 8.f; x += 44.f) {
+            R.materialRect(sx + x, sy + 8.f, 3.f, 3.f,
+                           {0.72f, 0.66f, 0.52f, 0.72f * a}, SurfaceMaterial::Metal);
+        }
         switch (p.t) {
             case P_BROKEN:
                 for (float x = 12; x < p.w - 6; x += 30) { R.rect(sx + x, sy + 7, 3, 10, {0.2f, 0.12f, 0.05f, a}); R.rect(sx + x + 3, sy + 12, 5, 3, {0.2f, 0.12f, 0.05f, a}); }
@@ -3035,7 +3322,10 @@ private:
         if (sx > W + 40 || sx < -80 || sy > H + 60 || sy < -80) return;
         float alpha = (j.delay > 0) ? (0.35f + 0.25f * std::sin(time * 10.f)) : 1.f;
         if (j.guardian) {
-            R.quad(sx, sy, a.w, a.h, {0.92f, 0.48f, 0.16f, alpha}, {0.48f, 0.18f, 0.12f, alpha});
+            R.materialQuad(sx, sy, a.w, a.h,
+                           {0.92f, 0.48f, 0.16f, alpha},
+                           {0.48f, 0.18f, 0.12f, alpha},
+                           SurfaceMaterial::CreatureHide);
             R.rect(sx - 2, sy - 5, a.w + 4, 8, {0.92f, 0.78f, 0.30f, alpha});
             R.rect(sx + 5, sy + 10, 7, 7, {1, 1, 1, alpha});
             R.rect(sx + a.w - 12, sy + 10, 7, 7, {1, 1, 1, alpha});
@@ -3056,7 +3346,8 @@ private:
             const Color bodyTop{0.42f, 0.13f, 0.62f, alpha};
             const Color bodyBottom{0.12f, 0.035f, 0.24f, alpha};
             R.rect(sx - 8.f, sy + 6.f, a.w + 16.f, a.h - 4.f, aura);
-            R.quad(sx, sy + 2.f, a.w, a.h - 2.f, bodyTop, bodyBottom);
+            R.materialQuad(sx, sy + 2.f, a.w, a.h - 2.f, bodyTop, bodyBottom,
+                           SurfaceMaterial::PlayerArmor);
             R.rect(sx + 3.f, sy + 2.f, a.w - 6.f, 8.f, armor);
             R.rect(sx + 7.f, sy - 5.f, a.w - 14.f, 11.f, armor);
             R.rect(sx + 9.f, sy + 12.f, 7.f, 6.f, {1.f, 0.24f, 0.34f, pulse});
@@ -3108,7 +3399,8 @@ private:
             case JumperSpecies::GALE:
                 top = {0.66f, 0.94f, 1.f, alpha}; bottom = {0.18f, 0.53f, 0.75f, alpha}; break;
         }
-        R.quad(sx, sy, a.w, a.h, top, bottom);
+        R.materialQuad(sx, sy, a.w, a.h, top, bottom,
+                       SurfaceMaterial::CreatureHide);
         R.rect(sx + 2, sy - 6, 6, 8, top);
         R.rect(sx + a.w - 8, sy - 6, 6, 8, top);
         if ((j.species == JumperSpecies::DASHER || j.species == JumperSpecies::ALPHA) &&
@@ -3159,7 +3451,8 @@ private:
         float sx = prison.x + prison.w * 0.5f - 15.f - camX;
         float sy = SY(prison.y + 42.f);
         if (sx < -40 || sx > W + 40 || sy < -60 || sy > H + 20) return;
-        R.quad(sx, sy, 30, 34, {0.62f, 0.94f, 1.f, 1}, {0.32f, 0.66f, 0.94f, 1});
+        R.materialQuad(sx, sy, 30, 34, {0.62f, 0.94f, 1.f, 1},
+                       {0.32f, 0.66f, 0.94f, 1}, SurfaceMaterial::CreatureHide);
         R.rect(sx + 5, sy - 10, 20, 18, {0.82f, 0.88f, 0.78f, 1});
         R.rect(sx + 9, sy - 3, 3, 3, {0.08f, 0.12f, 0.2f, 1});
         R.rect(sx + 19, sy - 3, 3, 3, {0.08f, 0.12f, 0.2f, 1});
@@ -3178,8 +3471,18 @@ private:
         if (invuln > 0 && !arrived && std::fmod(time, 0.2f) < 0.1f) return;
         float sx = pl.x - camX - pl.w * 0.5f, sy = SY(pl.y + pl.h);
         float squash = pl.grounded ? 0.f : std::clamp(std::fabs(pl.vy) / 2000.f, 0.f, 0.12f) * pl.h;
-        R.quad(sx + squash * 0.3f, sy + squash, pl.w - squash * 0.6f, pl.h - squash, {0.30f, 0.65f, 1.0f, 1}, {0.10f, 0.30f, 0.80f, 1});
+        R.materialQuad(sx + squash * 0.3f, sy + squash, pl.w - squash * 0.6f,
+                       pl.h - squash, {0.30f, 0.65f, 1.0f, 1},
+                       {0.10f, 0.30f, 0.80f, 1}, SurfaceMaterial::PlayerArmor);
         R.rect(sx + 3, sy + squash - 4, pl.w - 6, 6, {1.0f, 0.78f, 0.2f, 1});
+        R.materialRect(sx - 2.f, sy + squash + 4.f, 4.f, 13.f,
+                       {0.17f, 0.42f, 0.8f, 1.f}, SurfaceMaterial::Metal);
+        R.materialRect(sx + pl.w - 2.f, sy + squash + 4.f, 4.f, 13.f,
+                       {0.17f, 0.42f, 0.8f, 1.f}, SurfaceMaterial::Metal);
+        R.materialRect(sx + 5.f, sy + pl.h - 8.f, 7.f, 6.f,
+                       {0.12f, 0.18f, 0.32f, 1.f}, SurfaceMaterial::Metal);
+        R.materialRect(sx + pl.w - 12.f, sy + pl.h - 8.f, 7.f, 6.f,
+                       {0.12f, 0.18f, 0.32f, 1.f}, SurfaceMaterial::Metal);
         float ex = (faceDir > 0) ? pl.w - 12.f : 4.f;
         R.rect(sx + ex, sy + squash + 8, 8, 8, {1, 1, 1, 1});
         R.rect(sx + ex + (faceDir > 0 ? 3.f : 1.f), sy + squash + 10, 4, 4, {0.05f, 0.05f, 0.15f, 1});
@@ -3606,32 +3909,117 @@ private:
     }
 
 #ifdef __ANDROID__
+    void drawMobileFps(Renderer& R) {
+        using Clock = std::chrono::steady_clock;
+        const auto now = Clock::now();
+        ++fpsFrameCount;
+        const float elapsed = std::chrono::duration<float>(now - fpsSampleStart).count();
+        if (elapsed >= 0.5f) {
+            displayedFps = static_cast<int>(std::lround(fpsFrameCount / elapsed));
+            fpsFrameCount = 0;
+            fpsSampleStart = now;
+        }
+
+        constexpr float width = 82.f, height = 28.f;
+        const float x = W - width - 18.f, y = 110.f;
+        R.rect(x - 2.f, y - 2.f, width + 4.f, height + 4.f, {0.02f, 0.08f, 0.12f, 0.58f});
+        R.quad(x, y, width, height, {0.035f, 0.13f, 0.18f, 0.94f},
+               {0.015f, 0.035f, 0.075f, 0.94f});
+        R.rect(x, y, 3.f, height, {0.2f, 0.92f, 0.78f, 0.95f});
+        drawPrologueText(R, "FPS", x + 10.f, y + 9.f, 1.f, 28.f, 10.f,
+                         {0.56f, 0.78f, 0.83f, 1.f});
+        char value[8];
+        std::snprintf(value, sizeof(value), "%d", displayedFps);
+        drawPrologueText(R, value, x + 45.f, y + 8.f, 1.2f, 32.f, 12.f,
+                         {0.42f, 1.f, 0.76f, 1.f});
+    }
+
+    void drawMobileButton(Renderer& R, float x, float y, float w, float h,
+                          std::string_view title, std::string_view binding, int key,
+                          Color accent, bool disabled = false, float phase = 0.f) const {
+        const bool pressed = glfwGetKey(win, key) == GLFW_PRESS;
+        const float pulse = 0.5f + 0.5f * std::sin(time * 3.2f + phase);
+        const float pressOffset = pressed ? 3.f : 0.f;
+        const float top = y + pressOffset;
+        const float accentAlpha = disabled ? 0.22f : (pressed ? 1.f : 0.52f + pulse * 0.18f);
+        if (!disabled && !pressed)
+            R.rect(x - 2.f, top - 2.f, w + 4.f, h + 4.f,
+                   {accent.r, accent.g, accent.b, 0.08f + pulse * 0.08f});
+
+        R.rect(x, top + 5.f, w, h, {0.008f, 0.015f, 0.035f, 0.78f});
+        R.quad(x, top, w, h,
+               {0.11f, 0.17f, 0.25f, disabled ? 0.73f : 0.9f},
+               {0.025f, 0.045f, 0.085f, disabled ? 0.78f : 0.94f});
+        R.rect(x, top, w, 3.f, {accent.r, accent.g, accent.b, accentAlpha});
+        R.rect(x, top + 3.f, 2.f, h - 6.f,
+               {accent.r * 0.72f, accent.g * 0.72f, accent.b * 0.72f, accentAlpha * 0.64f});
+        R.rect(x + 2.f, top + h - 3.f, w - 2.f, 3.f,
+               {0.008f, 0.015f, 0.03f, 0.94f});
+        const float sweep = std::fmod(time * 0.38f + phase * 0.17f, 1.f);
+        R.rect(x + 5.f + (w - 12.f) * sweep, top + 7.f, 2.f, h - 15.f,
+               {accent.r, accent.g, accent.b, disabled ? 0.04f : 0.09f});
+
+        const Color textColor = disabled ? Color{0.48f, 0.54f, 0.63f, 0.86f}
+                                         : Color{0.91f, 0.96f, 1.f, 1.f};
+        const float scale = w < 60.f ? 0.82f : 1.45f;
+        const float titleWidth = static_cast<float>(title.size()) * scale * 6.f;
+        drawPrologueText(R, title, x + (w - titleWidth) * 0.5f,
+                         top + h * 0.43f - scale * 3.5f, scale, w - 6.f,
+                         scale * 8.f, textColor);
+        const float bindingScale = w < 60.f ? 0.62f : 0.9f;
+        const float bindingWidth = static_cast<float>(binding.size()) * bindingScale * 6.f;
+        drawPrologueText(R, binding,
+                         x + (w - bindingWidth) * 0.5f,
+                         top + h - bindingScale * 8.f - 7.f, bindingScale,
+                         w - 6.f, bindingScale * 8.f,
+                         {accent.r, accent.g, accent.b, disabled ? 0.5f : 0.95f});
+    }
+
     void drawMobileControls(Renderer& R) const {
-        const Color panel{0.015f, 0.03f, 0.08f, 0.48f};
-        const Color edge{0.55f, 0.78f, 1.f, 0.68f};
-        const Color label{0.9f, 0.95f, 1.f, 0.9f};
-        auto button = [&](float x, float y, float w, float h,
-                          std::string_view text, float scale = 1.5f) {
-            R.rect(x, y, w, h, panel);
-            R.rect(x, y, w, 2.f, edge);
-            R.rect(x, y + h - 2.f, w, 2.f, edge);
-            drawPrologueText(R, text, x + 7.f, y + (h - scale * 7.f) * 0.5f,
-                             scale, w - 14.f, scale * 8.f, label);
-        };
-
         const float padY = H - 148.f;
-        button(18.f, padY, 112.f, 112.f, "LEFT", 1.7f);
-        button(144.f, padY, 112.f, 112.f, "RIGHT", 1.55f);
-        button(18.f, H - 270.f, 238.f, 90.f, "DROP", 1.8f);
-        button(W - 292.f, H - 270.f, 122.f, 105.f, "SABER", 1.7f);
-        button(W - 158.f, H - 158.f, 140.f, 122.f, "JUMP", 2.f);
+        const Color movement{0.15f, 0.69f, 1.f, 1.f};
+        const Color action{0.18f, 0.87f, 0.83f, 1.f};
+        drawMobileButton(R, 18.f, padY, 112.f, 112.f, "MOVE", "LEFT", GLFW_KEY_LEFT,
+                         movement, false, 0.f);
+        drawMobileButton(R, 144.f, padY, 112.f, 112.f, "MOVE", "RIGHT", GLFW_KEY_RIGHT,
+                         movement, false, 0.8f);
+        drawMobileButton(R, 18.f, H - 270.f, 238.f, 90.f, "DROP", "DOWN", GLFW_KEY_DOWN,
+                         {1.f, 0.65f, 0.16f, 1.f}, false, 1.2f);
+        drawMobileButton(R, W - 292.f, H - 270.f, 122.f, 105.f, "SABER", "SLASH", GLFW_KEY_R,
+                         {0.25f, 0.91f, 1.f, 1.f}, false, 2.f);
+        drawMobileButton(R, W - 158.f, H - 158.f, 140.f, 122.f, "JUMP", "JUMP", GLFW_KEY_SPACE,
+                         {0.23f, 0.95f, 0.74f, 1.f}, false, 2.8f);
 
-        static constexpr std::array<std::string_view, 10> actionLabels{{
+        static constexpr std::array<std::string_view, 10> labels{{
+            "CAR", "FIRE", "NET", "CAT", "TYPE", "PULL", "BRIDGE", "ROCKET", "FLAME", "SLOW"
+        }};
+        static constexpr std::array<std::string_view, 10> bindings{{
             "C", "F", "G", "B", "T", "H", "V", "Y", "X", "Z"
         }};
-        for (std::size_t i = 0; i < actionLabels.size(); ++i)
-            button(260.f + static_cast<float>(i) * 58.f, H - 84.f,
-                   52.f, 64.f, actionLabels[i], 1.7f);
+        static constexpr std::array<int, 10> keys{{
+            GLFW_KEY_C, GLFW_KEY_F, GLFW_KEY_G, GLFW_KEY_B, GLFW_KEY_T,
+            GLFW_KEY_H, GLFW_KEY_V, GLFW_KEY_Y, GLFW_KEY_X, GLFW_KEY_Z
+        }};
+        static constexpr std::array<Color, 10> accents{{
+            {0.2f, 0.78f, 1.f, 1.f}, {1.f, 0.43f, 0.18f, 1.f},
+            {0.22f, 0.91f, 0.83f, 1.f}, {1.f, 0.74f, 0.24f, 1.f},
+            {0.38f, 0.94f, 0.55f, 1.f}, {1.f, 0.82f, 0.3f, 1.f},
+            {0.3f, 0.72f, 1.f, 1.f}, {1.f, 0.43f, 0.28f, 1.f},
+            {1.f, 0.52f, 0.16f, 1.f}, {0.72f, 0.55f, 1.f, 1.f}
+        }};
+        const std::array<bool, 10> used{{
+            carUsed, fireUsed, netUsed, catapultUsed, platformTypeChangeUsed,
+            platformPullUsed, bridgeUsed, rocketUsed, flamethrowerUsed, slowTimeUsed
+        }};
+        const float actionRowY = H - ANDROID_ACTION_ROW_BOTTOM_OFFSET -
+                                 ANDROID_ACTION_ROW_HEIGHT;
+        for (std::size_t i = 0; i < labels.size(); ++i) {
+            drawMobileButton(R,
+                ANDROID_ACTION_ROW_X + static_cast<float>(i) * ANDROID_ACTION_BUTTON_STEP,
+                actionRowY, ANDROID_ACTION_BUTTON_WIDTH, ANDROID_ACTION_ROW_HEIGHT,
+                labels[i], bindings[i], keys[i], accents[i],
+                used[i], static_cast<float>(i) * 0.47f);
+        }
     }
 #endif
 

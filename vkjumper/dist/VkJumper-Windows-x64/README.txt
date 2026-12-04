@@ -29,5 +29,9 @@ Use Enter to select Resume or Quit.
 The FPS options are 30, 60, 120, 240, 480, and 500. The game simulation
 continues to use a fixed 120 Hz update step independently of the FPS cap.
 
+GAMEPLAY
+Collect falling power-ups in the air or from platforms, and avoid bombs that
+detonate after landing.
+
 LICENSES
 See the included license files for third-party components.

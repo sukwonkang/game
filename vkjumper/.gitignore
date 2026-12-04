@@ -1,0 +1,11 @@
+# CMake build trees and generated binaries
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+
+# Android Studio and Gradle outputs
+/android/.gradle/
+/android/local.properties
+/android/**/.cxx/
+/android/**/build/

@@ -41,7 +41,10 @@ bool isTouchControl(GLFWwindow* window, std::size_t pointerIndex) {
     if (y >= LOGICAL_HEIGHT - 165.f && x > LOGICAL_WIDTH - 175.f) return true;
     if (y >= LOGICAL_HEIGHT - 280.f && y < LOGICAL_HEIGHT - 155.f &&
         x > LOGICAL_WIDTH - 300.f && x <= LOGICAL_WIDTH - 165.f) return true;
-    return y >= LOGICAL_HEIGHT - 88.f && x >= 260.f && x <= 840.f;
+    return y >= LOGICAL_HEIGHT - ANDROID_ACTION_ROW_BOTTOM_OFFSET - ANDROID_ACTION_ROW_HEIGHT &&
+           y < LOGICAL_HEIGHT - ANDROID_ACTION_ROW_BOTTOM_OFFSET &&
+           x >= ANDROID_ACTION_ROW_X &&
+           x < ANDROID_ACTION_ROW_X + ANDROID_ACTION_BUTTON_STEP * 10.f;
 }
 
 bool touchMapsKey(GLFWwindow* window, std::size_t pointerIndex, int key) {
@@ -58,14 +61,17 @@ bool touchMapsKey(GLFWwindow* window, std::size_t pointerIndex, int key) {
         x > LOGICAL_WIDTH - 300.f && x <= LOGICAL_WIDTH - 165.f)
         return key == GLFW_KEY_R;
 
-    if (y < LOGICAL_HEIGHT - 88.f || y >= LOGICAL_HEIGHT - 20.f ||
-        x < 260.f || x > 840.f)
+    if (y < LOGICAL_HEIGHT - ANDROID_ACTION_ROW_BOTTOM_OFFSET - ANDROID_ACTION_ROW_HEIGHT ||
+        y >= LOGICAL_HEIGHT - ANDROID_ACTION_ROW_BOTTOM_OFFSET ||
+        x < ANDROID_ACTION_ROW_X ||
+        x >= ANDROID_ACTION_ROW_X + ANDROID_ACTION_BUTTON_STEP * 10.f)
         return false;
     static constexpr int actionKeys[] = {
         GLFW_KEY_C, GLFW_KEY_F, GLFW_KEY_G, GLFW_KEY_B, GLFW_KEY_T,
         GLFW_KEY_H, GLFW_KEY_V, GLFW_KEY_Y, GLFW_KEY_X, GLFW_KEY_Z
     };
-    const int index = static_cast<int>((x - 260.f) / 58.f);
+    const int index = static_cast<int>((x - ANDROID_ACTION_ROW_X) /
+                                       ANDROID_ACTION_BUTTON_STEP);
     return index >= 0 && index < static_cast<int>(std::size(actionKeys)) &&
            key == actionKeys[index];
 }
@@ -295,7 +301,8 @@ void androidPlatformPollAppEvents(android_app* app, int timeoutMilliseconds) {
     if (!app) return;
     int events = 0;
     void* data = nullptr;
-    while (ALooper_pollAll(timeoutMilliseconds, nullptr, &events, &data) >= 0) {
+    int identifier = 0;
+    while ((identifier = ALooper_pollOnce(timeoutMilliseconds, nullptr, &events, &data)) >= 0) {
         auto* source = static_cast<android_poll_source*>(data);
         if (source) source->process(app, source);
         if (app->destroyRequested) break;

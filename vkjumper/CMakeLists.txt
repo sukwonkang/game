@@ -25,11 +25,11 @@ if(ANDROID)
   FetchContent_MakeAvailable(openal-soft)
 
   add_library(vkjumper SHARED
-    src/main.cpp
-    src/android_platform.cpp
-    src/game.cpp
-    src/renderer.cpp
-    src/audio.cpp
+    src/app/main.cpp
+    src/platform/android/android_platform.cpp
+    src/game/game.cpp
+    src/render/renderer.cpp
+    src/audio/audio.cpp
     "${CMAKE_ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c"
   )
   target_include_directories(vkjumper PRIVATE
@@ -51,10 +51,10 @@ else()
   find_package(OpenAL REQUIRED)
 
   add_executable(vkjumper
-    src/main.cpp
-    src/game.cpp
-    src/renderer.cpp
-    src/audio.cpp
+    src/app/main.cpp
+    src/game/game.cpp
+    src/render/renderer.cpp
+    src/audio/audio.cpp
   )
   target_link_libraries(vkjumper PRIVATE Vulkan::Vulkan glfw OpenAL::OpenAL)
 
@@ -84,3 +84,11 @@ else()
   add_custom_command(TARGET vkjumper POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} $<TARGET_FILE_DIR:vkjumper>/shaders)
 endif()
+
+target_include_directories(vkjumper PRIVATE
+  src/app
+  src/audio
+  src/game
+  src/render
+  src/platform/android
+)

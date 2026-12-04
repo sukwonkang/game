@@ -6,6 +6,12 @@
 
 struct android_app;
 
+inline constexpr float ANDROID_ACTION_ROW_X = 288.f;
+inline constexpr float ANDROID_ACTION_BUTTON_STEP = 58.f;
+inline constexpr float ANDROID_ACTION_BUTTON_WIDTH = 52.f;
+inline constexpr float ANDROID_ACTION_ROW_BOTTOM_OFFSET = 20.f;
+inline constexpr float ANDROID_ACTION_ROW_HEIGHT = 78.f;
+
 struct GLFWwindow {
     android_app* app = nullptr;
     std::array<bool, 512> keys{};

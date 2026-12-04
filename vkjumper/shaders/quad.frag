@@ -2,6 +2,7 @@
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec2 vScreenUV;
 layout(location = 2) in float vEffect;
+layout(location = 3) in vec2 vLocalUV;
 layout(push_constant) uniform FrameState {
     float time;
     float effectsEnabled;
@@ -35,6 +36,88 @@ float fbm(vec2 p) {
         amplitude *= 0.5;
     }
     return value;
+}
+
+float fineGrain(vec2 uv, vec2 scale) {
+    vec2 cell = floor(uv * scale);
+    return hash21(cell + vec2(17.3, 41.7));
+}
+
+vec3 applyMaterial(vec3 base, vec2 uv, float material) {
+    vec2 p = uv - 0.5;
+    vec2 footprint = max(abs(dFdx(uv)), abs(dFdy(uv)));
+    vec2 detailScale = min(vec2(180.0, 220.0),
+                           vec2(0.8) / max(footprint, vec2(0.0001)));
+    float edgeLight = pow(max(0.0, 1.0 - abs(p.x) * 2.0), 2.0);
+    float topLight = 1.0 - smoothstep(0.0, 0.58, uv.y);
+    float macro = fbm(uv * vec2(7.0, 9.0));
+    float grain = fineGrain(uv, detailScale);
+    float flecks = fineGrain(uv + 0.19, vec2(47.0, 63.0));
+    float lighting = 0.83 + edgeLight * 0.12 + topLight * 0.1;
+
+    if (material < 0.5) {
+        float shell = smoothstep(0.0, 0.08, uv.x) *
+                      smoothstep(0.0, 0.08, 1.0 - uv.x);
+        float panel = 1.0 - smoothstep(0.025, 0.045, abs(uv.x - 0.5));
+        float seam = 1.0 - smoothstep(0.004, 0.012, abs(uv.y - 0.57));
+        float brushed = sin(uv.y * 170.0 + macro * 4.0) * 0.022;
+        float scratches = smoothstep(0.82, 0.94,
+            fineGrain(uv * vec2(1.0, 0.7), vec2(24.0, 34.0)));
+        base *= lighting * (0.9 + macro * 0.15 + brushed + (grain - 0.5) * 0.085);
+        base = mix(base, base * vec3(0.36, 0.6, 0.95), panel * 0.22);
+        base = mix(base, base * vec3(1.25, 0.85, 0.42), seam * 0.26);
+        base += vec3(0.32, 0.62, 1.0) * edgeLight * shell * 0.08;
+        base *= 1.0 - scratches * 0.2;
+        base += (grain - 0.5) * vec3(0.12, 0.18, 0.26);
+    } else if (material < 1.5) {
+        float scales = 0.5 + 0.5 * sin(uv.y * 71.0 + sin(uv.x * 26.0 + macro * 5.0));
+        float mottling = fbm(uv * vec2(24.0, 31.0));
+        float spots = smoothstep(0.68, 0.9,
+            fineGrain(uv, vec2(22.0, 28.0)));
+        base *= lighting * (0.76 + mottling * 0.3 + scales * 0.09);
+        base = mix(base, base * vec3(1.22, 1.08, 0.91), spots * 0.42);
+        base += vec3(0.09, 0.11, 0.14) * (grain - 0.5) * 0.55;
+        base += vec3(0.22, 0.34, 0.42) * edgeLight * 0.07;
+    } else if (material < 2.5) {
+        float strataFrequency = min(92.0, 2.0 / max(footprint.y, 0.0001));
+        float strata = sin(uv.y * strataFrequency + macro * 8.0) * 0.5 + 0.5;
+        float pores = fineGrain(uv, detailScale);
+        float crackNoise = fbm(uv * vec2(18.0, 14.0));
+        float crackDistance =
+            abs(fract(uv.x * 5.0 + crackNoise * 0.22) - 0.5) *
+            (0.25 + 0.75 * abs(sin(uv.y * 7.0 + crackNoise * 9.0)));
+        float crack = 1.0 - smoothstep(0.0, 0.025, crackDistance);
+        base *= lighting * (0.78 + macro * 0.26 + strata * 0.1);
+        base *= 0.92 + pores * 0.15;
+        base = mix(base, base * vec3(0.29, 0.22, 0.17), crack * 0.65);
+        base += vec3(0.08, 0.052, 0.027) * (grain - 0.5) * 0.4;
+    } else if (material < 3.5) {
+        float brushFrequency = min(480.0, 2.0 / max(footprint.y, 0.0001));
+        float brushed = sin(uv.y * brushFrequency + macro * 8.0) * 0.035;
+        float rivetX = abs(fract(uv.x * 8.0) - 0.5);
+        float rivetY = abs(fract(uv.y * 2.0) - 0.5);
+        float rivet = 1.0 - smoothstep(0.032, 0.07, length(vec2(rivetX, rivetY)));
+        base *= lighting * (0.82 + macro * 0.14 + brushed + (grain - 0.5) * 0.055);
+        base += vec3(0.35, 0.39, 0.44) * rivet * 0.22;
+        base *= 0.94 + flecks * 0.12;
+    } else if (material < 4.5) {
+        float bands = sin(uv.y * 39.0 + macro * 4.0) * 0.5 + 0.5;
+        float facets = fbm(uv * vec2(13.0, 19.0));
+        float glint = pow(max(0.0, sin(uv.x * 31.0 + uv.y * 17.0 + macro * 6.0)), 18.0);
+        base *= 0.79 + facets * 0.21 + bands * 0.12;
+        base += vec3(0.54, 0.82, 1.0) * glint * 0.23;
+        base += vec3(0.42, 0.68, 0.86) * edgeLight * 0.11;
+        base *= 0.96 + (grain - 0.5) * 0.06;
+    } else {
+        float bands = 0.5 + 0.5 * sin(uv.y * 52.0 - uv.x * 23.0 + macro * 7.0);
+        float pulse = 0.88 + 0.12 * sin(frame.time * 2.6 + macro * 5.0);
+        float filament = pow(max(0.0, sin(uv.x * 46.0 + uv.y * 19.0 + frame.time * 1.8)), 8.0);
+        base *= 0.75 + bands * 0.2;
+        base += base * (bands * 0.12 + filament * 0.3) * pulse;
+        base += vec3(0.3, 0.66, 0.88) * edgeLight * 0.18 * pulse;
+        base *= 0.96 + flecks * 0.08;
+    }
+    return clamp(base, 0.0, 1.0);
 }
 
 vec3 drawBackground(vec3 base, vec2 uv) {
@@ -105,8 +188,26 @@ void main() {
     }
 
     vec3 color = vColor.rgb;
+    float alpha = vColor.a;
     if (vEffect > 0.5) {
-        color = drawBackground(color, vScreenUV);
+        if (vEffect < 1.5)
+            color = drawBackground(color, vScreenUV);
+        else {
+            float material = vEffect - 2.0;
+            if (material < 0.5) {
+                float shoulderWidth = mix(0.29, 0.47, smoothstep(0.05, 0.35, vLocalUV.y));
+                shoulderWidth *= 1.0 - 0.3 * smoothstep(0.78, 1.0, vLocalUV.y);
+                float edge = abs(vLocalUV.x - 0.5) - shoulderWidth;
+                alpha *= 1.0 - smoothstep(-0.02, 0.025, edge);
+            } else if (material < 1.5) {
+                float bodyWidth = mix(0.34, 0.49, smoothstep(0.03, 0.36, vLocalUV.y));
+                bodyWidth *= 1.0 - 0.14 * smoothstep(0.78, 1.0, vLocalUV.y);
+                float edge = abs(vLocalUV.x - 0.5) - bodyWidth;
+                alpha *= 1.0 - smoothstep(-0.02, 0.025, edge);
+            }
+            if (alpha < 0.01) discard;
+            color = applyMaterial(color, vLocalUV, vEffect - 2.0);
+        }
     } else {
         vec2 centered = (vScreenUV - 0.5) * 1.1;
         float vignette = smoothstep(0.35, 0.95, length(centered));
@@ -115,5 +216,5 @@ void main() {
         color *= 1.0 + 0.045 * keyLight - 0.075 * vignette;
         color = mix(color, color * vec3(1.0, 0.84, 0.66), keyLight * 0.42);
     }
-    outColor = vec4(color, vColor.a);
+    outColor = vec4(color, alpha);
 }

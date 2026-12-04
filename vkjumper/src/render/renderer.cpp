@@ -5,6 +5,7 @@
 
 #ifdef __ANDROID__
 #include <android/asset_manager.h>
+#include <android_native_app_glue.h>
 #include <android/native_window.h>
 #endif
 
@@ -41,7 +42,7 @@
 
 static constexpr float W = LOGICAL_WIDTH, H = LOGICAL_HEIGHT;
 static constexpr bool FULLSCREEN = false;
-struct Vertex { float x, y; float r, g, b, a, effect; };
+struct Vertex { float x, y; float r, g, b, a, effect, u, v; };
 
 class Renderer::Impl {
 public:
@@ -183,10 +184,28 @@ public:
     // ---- drawing helpers (screen coords: 1280x720, origin top-left, y down) ---------
     void quad(float x, float y, float w, float h, Color top, Color bot, float effect = 0.f) {
         if (verts.size() + 6 > maxVerts) return;
-        auto V = [&](float px, float py, Color c) {
-            return Vertex{px / W * 2.f - 1.f, py / H * 2.f - 1.f, c.r, c.g, c.b, c.a, effect};
+        auto V = [&](float px, float py, Color c, float u, float v) {
+            return Vertex{px / W * 2.f - 1.f, py / H * 2.f - 1.f,
+                          c.r, c.g, c.b, c.a, effect, u, v};
         };
-        Vertex a = V(x, y, top), b = V(x + w, y, top), c = V(x + w, y + h, bot), d = V(x, y + h, bot);
+        Vertex a = V(x, y, top, 0.f, 0.f);
+        Vertex b = V(x + w, y, top, 1.f, 0.f);
+        Vertex c = V(x + w, y + h, bot, 1.f, 1.f);
+        Vertex d = V(x, y + h, bot, 0.f, 1.f);
+        verts.insert(verts.end(), {a, b, c, a, c, d});
+    }
+    void materialQuad(float x, float y, float w, float h, Color top, Color bot,
+                      SurfaceMaterial material) {
+        const float effect = 2.f + static_cast<float>(material);
+        if (verts.size() + 6 > maxVerts) return;
+        auto V = [&](float px, float py, Color c, float u, float v) {
+            return Vertex{px / W * 2.f - 1.f, py / H * 2.f - 1.f,
+                          c.r, c.g, c.b, c.a, effect, u, v};
+        };
+        Vertex a = V(x, y, top, 0.f, 0.f);
+        Vertex b = V(x + w, y, top, 1.f, 0.f);
+        Vertex c = V(x + w, y + h, bot, 1.f, 1.f);
+        Vertex d = V(x, y + h, bot, 0.f, 1.f);
         verts.insert(verts.end(), {a, b, c, a, c, d});
     }
     void background(Color top, Color bot, float time) {
@@ -197,6 +216,10 @@ public:
         shadersEnabled = enabled;
     }
     void rect(float x, float y, float w, float h, Color c) { quad(x, y, w, h, c, c); }
+    void materialRect(float x, float y, float w, float h, Color color,
+                      SurfaceMaterial material) {
+        materialQuad(x, y, w, h, color, color, material);
+    }
 
     void cleanup() {
         vkDeviceWaitIdle(dev);
@@ -384,7 +407,9 @@ private:
             ci.queueFamilyIndexCount = 2;
             ci.pQueueFamilyIndices = qf;
         } else ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        ci.preTransform = caps.currentTransform;
+        ci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+            ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+            : caps.currentTransform;
         ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
         ci.presentMode = presentMode;
         ci.clipped = VK_TRUE;
@@ -516,14 +541,15 @@ private:
         st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
 
         VkVertexInputBindingDescription bd{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription ad[3] = {
+        VkVertexInputAttributeDescription ad[4] = {
             {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, x)},
             {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, r)},
-            {2, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, effect)}};
+            {2, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, effect)},
+            {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u)}};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount = 1;
         vi.pVertexBindingDescriptions = &bd;
-        vi.vertexAttributeDescriptionCount = 3;
+        vi.vertexAttributeDescriptionCount = 4;
         vi.pVertexAttributeDescriptions = ad;
 
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -680,6 +706,10 @@ void Renderer::endFrame(Color clear) { impl->endFrame(clear); }
 void Renderer::quad(float x, float y, float w, float h, Color top, Color bot) {
     impl->quad(x, y, w, h, top, bot);
 }
+void Renderer::materialQuad(float x, float y, float w, float h, Color top, Color bot,
+                            SurfaceMaterial material) {
+    impl->materialQuad(x, y, w, h, top, bot, material);
+}
 void Renderer::background(Color top, Color bot, float time) {
     impl->background(top, bot, time);
 }
@@ -688,5 +718,9 @@ void Renderer::setShadersEnabled(bool enabled) {
 }
 void Renderer::rect(float x, float y, float w, float h, Color color) {
     impl->rect(x, y, w, h, color);
+}
+void Renderer::materialRect(float x, float y, float w, float h, Color color,
+                            SurfaceMaterial material) {
+    impl->materialRect(x, y, w, h, color, material);
 }
 void Renderer::cleanup() { impl->cleanup(); }
