@@ -28,6 +28,12 @@ if(ANDROID)
     src/app/main.cpp
     src/platform/android/android_platform.cpp
     src/game/game.cpp
+    src/game/game_impl.cpp
+    src/game/game_world.cpp
+    src/game/game_enemies.cpp
+    src/game/game_render.cpp
+    src/game/game_render_actors.cpp
+    src/game/game_render_ui.cpp
     src/render/renderer.cpp
     src/audio/audio.cpp
     "${CMAKE_ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c"
@@ -53,6 +59,12 @@ else()
   add_executable(vkjumper
     src/app/main.cpp
     src/game/game.cpp
+    src/game/game_impl.cpp
+    src/game/game_world.cpp
+    src/game/game_enemies.cpp
+    src/game/game_render.cpp
+    src/game/game_render_actors.cpp
+    src/game/game_render_ui.cpp
     src/render/renderer.cpp
     src/audio/audio.cpp
   )

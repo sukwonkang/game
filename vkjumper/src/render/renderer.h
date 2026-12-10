@@ -26,7 +26,9 @@ enum class SurfaceMaterial {
     Stone,
     Metal,
     Ice,
-    Energy
+    Energy,
+    Water,
+    Lava
 };
 
 class Renderer {
@@ -49,6 +51,10 @@ public:
                       SurfaceMaterial material);
     void background(Color top, Color bot, float time);
     void setShadersEnabled(bool enabled);
+    void setDayNight(float daylight);
+    void setAmbientLighting(float daylight);
+    void setPlayerLight(float x, float y, float strength);
+    void setScreenTransform(float offsetX, float offsetY, float zoom, float rotation);
     void rect(float x, float y, float w, float h, Color c);
     void materialRect(float x, float y, float w, float h, Color color,
                       SurfaceMaterial material);

@@ -39,7 +39,7 @@ extern "C" void android_main(android_app* app) {
 
     using Clock = std::chrono::steady_clock;
     constexpr float STEP = 1.f / 120.f;
-    int activeFrameLimit = 500;
+    int activeFrameLimit = 60;
     auto nextFrame = Clock::now();
     double last = glfwGetTime(), accumulator = 0.0, titleTimer = 0.0;
 

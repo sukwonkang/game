@@ -147,7 +147,10 @@ public:
 
         VkDeviceSize off = 0;
         vkCmdBindVertexBuffers(cb, 0, 1, &vb[frame], &off);
-        const std::array<float, 2> frameState{frameTime, shadersEnabled ? 1.f : 0.f};
+        const std::array<float, 6> frameState{
+            frameTime, shadersEnabled ? 1.f : 0.f, daylight,
+            playerLightX, playerLightY, playerLightStrength
+        };
         vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(frameState), frameState.data());
         if (n) vkCmdDraw(cb, (uint32_t)n, 1, 0, 0);
         vkCmdEndRenderPass(cb);
@@ -184,7 +187,10 @@ public:
     // ---- drawing helpers (screen coords: 1280x720, origin top-left, y down) ---------
     void quad(float x, float y, float w, float h, Color top, Color bot, float effect = 0.f) {
         if (verts.size() + 6 > maxVerts) return;
+        top = applyAmbient(top);
+        bot = applyAmbient(bot);
         auto V = [&](float px, float py, Color c, float u, float v) {
+            transformPoint(px, py);
             return Vertex{px / W * 2.f - 1.f, py / H * 2.f - 1.f,
                           c.r, c.g, c.b, c.a, effect, u, v};
         };
@@ -198,7 +204,10 @@ public:
                       SurfaceMaterial material) {
         const float effect = 2.f + static_cast<float>(material);
         if (verts.size() + 6 > maxVerts) return;
+        top = applyAmbient(top);
+        bot = applyAmbient(bot);
         auto V = [&](float px, float py, Color c, float u, float v) {
+            transformPoint(px, py);
             return Vertex{px / W * 2.f - 1.f, py / H * 2.f - 1.f,
                           c.r, c.g, c.b, c.a, effect, u, v};
         };
@@ -214,6 +223,24 @@ public:
     }
     void setShadersEnabled(bool enabled) {
         shadersEnabled = enabled;
+    }
+    void setDayNight(float value) {
+        daylight = std::clamp(value, 0.f, 1.f);
+    }
+    void setAmbientLighting(float value) {
+        ambientLight = std::clamp(value, 0.f, 1.f);
+    }
+    void setPlayerLight(float x, float y, float strength) {
+        transformPoint(x, y);
+        playerLightX = x / W;
+        playerLightY = y / H;
+        playerLightStrength = std::clamp(strength, 0.f, 1.f);
+    }
+    void setScreenTransform(float offsetX, float offsetY, float zoom, float rotation) {
+        screenOffsetX = offsetX;
+        screenOffsetY = offsetY;
+        screenZoom = std::clamp(zoom, 1.f, 1.15f);
+        screenRotation = std::clamp(rotation, -0.10f, 0.10f);
     }
     void rect(float x, float y, float w, float h, Color c) { quad(x, y, w, h, c, c); }
     void materialRect(float x, float y, float w, float h, Color color,
@@ -276,8 +303,27 @@ private:
     uint32_t frame = 0, imgIdx = 0;
     bool resized = false;
     bool shadersEnabled = true;
-    float frameTime = 0.f;
+    float frameTime = 0.f, daylight = 1.f, ambientLight = 1.f;
+    float playerLightX = 0.f, playerLightY = 0.f;
+    float playerLightStrength = 0.f;
+    float screenOffsetX = 0.f, screenOffsetY = 0.f, screenZoom = 1.f, screenRotation = 0.f;
     std::vector<Vertex> verts;
+
+    void transformPoint(float& x, float& y) const {
+        const float dx = x - W * 0.5f;
+        const float dy = y - H * 0.5f;
+        const float cosine = std::cos(screenRotation);
+        const float sine = std::sin(screenRotation);
+        x = W * 0.5f + screenZoom * (dx * cosine - dy * sine) + screenOffsetX;
+        y = H * 0.5f + screenZoom * (dx * sine + dy * cosine) + screenOffsetY;
+    }
+
+    Color applyAmbient(Color color) const {
+        color.r *= ambientLight * (0.82f + 0.18f * ambientLight);
+        color.g *= ambientLight * (0.88f + 0.12f * ambientLight);
+        color.b *= ambientLight * (1.f - 0.12f * (1.f - ambientLight));
+        return color;
+    }
 
     void createInstance() {
         VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -589,7 +635,7 @@ private:
         VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         VkPushConstantRange pushRange{};
         pushRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-        pushRange.size = sizeof(float) * 2;
+        pushRange.size = sizeof(float) * 7;
         pli.pushConstantRangeCount = 1;
         pli.pPushConstantRanges = &pushRange;
         VK_CHECK(vkCreatePipelineLayout(dev, &pli, nullptr, &pl));
@@ -715,6 +761,18 @@ void Renderer::background(Color top, Color bot, float time) {
 }
 void Renderer::setShadersEnabled(bool enabled) {
     impl->setShadersEnabled(enabled);
+}
+void Renderer::setDayNight(float daylight) {
+    impl->setDayNight(daylight);
+}
+void Renderer::setAmbientLighting(float daylight) {
+    impl->setAmbientLighting(daylight);
+}
+void Renderer::setPlayerLight(float x, float y, float strength) {
+    impl->setPlayerLight(x, y, strength);
+}
+void Renderer::setScreenTransform(float offsetX, float offsetY, float zoom, float rotation) {
+    impl->setScreenTransform(offsetX, offsetY, zoom, rotation);
 }
 void Renderer::rect(float x, float y, float w, float h, Color color) {
     impl->rect(x, y, w, h, color);

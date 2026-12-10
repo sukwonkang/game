@@ -6,6 +6,10 @@ layout(location = 3) in vec2 vLocalUV;
 layout(push_constant) uniform FrameState {
     float time;
     float effectsEnabled;
+    float daylight;
+    float playerLightX;
+    float playerLightY;
+    float playerLightStrength;
 } frame;
 layout(location = 0) out vec4 outColor;
 
@@ -108,7 +112,7 @@ vec3 applyMaterial(vec3 base, vec2 uv, float material) {
         base += vec3(0.54, 0.82, 1.0) * glint * 0.23;
         base += vec3(0.42, 0.68, 0.86) * edgeLight * 0.11;
         base *= 0.96 + (grain - 0.5) * 0.06;
-    } else {
+    } else if (material < 5.5) {
         float bands = 0.5 + 0.5 * sin(uv.y * 52.0 - uv.x * 23.0 + macro * 7.0);
         float pulse = 0.88 + 0.12 * sin(frame.time * 2.6 + macro * 5.0);
         float filament = pow(max(0.0, sin(uv.x * 46.0 + uv.y * 19.0 + frame.time * 1.8)), 8.0);
@@ -116,6 +120,28 @@ vec3 applyMaterial(vec3 base, vec2 uv, float material) {
         base += base * (bands * 0.12 + filament * 0.3) * pulse;
         base += vec3(0.3, 0.66, 0.88) * edgeLight * 0.18 * pulse;
         base *= 0.96 + flecks * 0.08;
+    } else if (material < 6.5) {
+        float flow = uv.x * 34.0 + uv.y * 11.0
+                   + sin(uv.y * 18.0 + frame.time * 1.2) * 1.8
+                   - frame.time * 1.1;
+        float ripple = pow(0.5 + 0.5 * sin(flow), 9.0);
+        float caustic = pow(0.5 + 0.5 * sin(uv.x * 17.0 + uv.y * 26.0
+                                            + macro * 6.0 + frame.time * 1.6), 8.0);
+        float depth = 0.78 + 0.22 * (1.0 - uv.y);
+        base *= depth * (0.78 + macro * 0.19 + ripple * 0.18);
+        base += vec3(0.35, 0.82, 1.0) * (caustic * 0.26 + ripple * 0.16);
+        base += vec3(0.58, 0.9, 1.0) * edgeLight * 0.15;
+    } else {
+        float flow = uv.x * 16.0 - uv.y * 27.0 + frame.time * 0.72;
+        float molten = fbm(uv * vec2(11.0, 17.0)
+                           + vec2(frame.time * 0.12, -frame.time * 0.18));
+        float veins = pow(max(0.0, sin(flow + molten * 8.0)), 10.0);
+        float surfaceWave = sin(uv.x * 24.0 + frame.time * 1.3 + molten * 5.0);
+        float surface = exp(-abs(uv.y * 8.0 - 0.7 - surfaceWave * 0.22) * 5.0);
+        float pulse = 0.88 + 0.12 * sin(frame.time * 2.1 + molten * 8.0);
+        base *= (0.66 + molten * 0.44 + veins * 0.28) * pulse;
+        base += vec3(1.0, 0.58, 0.08) * (veins * 0.42 + surface * 0.32);
+        base += vec3(1.0, 0.2, 0.025) * edgeLight * 0.2;
     }
     return clamp(base, 0.0, 1.0);
 }
@@ -137,14 +163,15 @@ vec3 drawBackground(vec3 base, vec2 uv) {
 
     vec3 deepNebula = mix(vec3(0.10, 0.20, 0.58), vec3(0.58, 0.13, 0.48), warp.x);
     vec3 hotNebula = mix(vec3(0.18, 0.56, 0.88), vec3(0.96, 0.39, 0.23), warp.y);
-    base += deepNebula * cloudMask * (0.13 + detail * 0.11);
-    base += hotNebula * innerGlow * 0.12;
+    float night = 1.0 - frame.daylight;
+    base += deepNebula * cloudMask * (0.025 + night * (0.13 + detail * 0.11));
+    base += hotNebula * innerGlow * (0.025 + night * 0.12);
 
     float ribbon = p.y
         - 0.12 * sin(p.x * 3.2 + drift * 1.8 + warp.x * 2.0)
         - 0.045 * sin(p.x * 8.0 - drift * 1.2 + warp.y);
     float aurora = exp(-abs(ribbon) * 15.0) * smoothstep(0.35, 0.76, detail);
-    base += vec3(0.08, 0.43, 0.62) * aurora * 0.19;
+    base += vec3(0.08, 0.43, 0.62) * aurora * (0.025 + night * 0.19);
 
     vec2 starGrid = uv * vec2(210.0, 132.0);
     vec2 starCell = floor(starGrid);
@@ -157,8 +184,8 @@ vec3 drawBackground(vec3 base, vec2 uv) {
     float twinkle = 0.55 + 0.45 * sin(frame.time * (1.1 + starSeed * 2.8) + starSeed * 41.0);
     vec3 starColor = mix(vec3(0.48, 0.72, 1.0), vec3(1.0, 0.82, 0.62),
                          hash21(starCell + 8.0));
-    base += starColor * starGlow * twinkle * 0.24;
-    base += starColor * starCore * twinkle * 0.85;
+    base += starColor * starGlow * twinkle * mix(0.04, 0.24, night);
+    base += starColor * starCore * twinkle * mix(0.06, 0.85, night);
 
     vec2 distantGrid = uv * vec2(94.0, 59.0) + 0.37;
     vec2 distantCell = floor(distantGrid);
@@ -167,12 +194,7 @@ vec3 drawBackground(vec3 base, vec2 uv) {
     float distantDistance = length(distantLocal);
     float distantStar = (1.0 - smoothstep(0.018, 0.11, distantDistance))
                       * step(0.989, distantSeed);
-    base += vec3(0.68, 0.78, 1.0) * distantStar * 0.36;
-
-    vec2 sunOffset = (uv - vec2(0.19, 0.21)) * vec2(1.0, 1.2);
-    float sunGlow = exp(-dot(sunOffset, sunOffset) * 10.0);
-    float sunRay = pow(max(0.0, 1.0 - abs(sunOffset.y + sunOffset.x * 0.28)), 18.0);
-    base += vec3(0.95, 0.48, 0.2) * (sunGlow * 0.11 + sunRay * 0.018);
+    base += vec3(0.68, 0.78, 1.0) * distantStar * mix(0.04, 0.36, night);
 
     float vignette = smoothstep(0.28, 0.92, length((uv - 0.5) * vec2(1.0, 1.08)));
     base *= 1.0 - 0.23 * vignette;
@@ -181,9 +203,22 @@ vec3 drawBackground(vec3 base, vec2 uv) {
     return base;
 }
 
+vec3 applyPlayerLight(vec3 color) {
+    if (frame.playerLightStrength <= 0.0) return color;
+
+    vec2 offset = (vScreenUV - vec2(frame.playerLightX, frame.playerLightY))
+                * vec2(1.777, 1.0);
+    float distance = length(offset);
+    float falloff = 1.0 - smoothstep(0.015, 0.12, distance);
+    float intensity = frame.playerLightStrength * falloff * 0.72;
+    color = color * (1.0 + intensity * 0.55)
+          + vec3(1.0, 0.79, 0.56) * intensity * 0.24;
+    return clamp(color, 0.0, 1.0);
+}
+
 void main() {
     if (frame.effectsEnabled < 0.5) {
-        outColor = vColor;
+        outColor = vec4(applyPlayerLight(vColor.rgb), vColor.a);
         return;
     }
 
@@ -216,5 +251,6 @@ void main() {
         color *= 1.0 + 0.045 * keyLight - 0.075 * vignette;
         color = mix(color, color * vec3(1.0, 0.84, 0.66), keyLight * 0.42);
     }
+    color = applyPlayerLight(color);
     outColor = vec4(color, alpha);
 }

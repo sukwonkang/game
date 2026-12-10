@@ -3,6 +3,7 @@
 /build-*/
 /cmake-build-*/
 /out/
+/vkjumper.cfg
 
 # Android Studio and Gradle outputs
 /android/.gradle/

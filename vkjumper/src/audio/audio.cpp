@@ -14,6 +14,7 @@ namespace {
 constexpr std::size_t EFFECT_COUNT = static_cast<std::size_t>(SoundEffect::Count);
 constexpr int SAMPLE_RATE = 22050;
 constexpr float PI = 3.14159265358979323846f;
+constexpr float EFFECT_SOURCE_GAIN = 0.20f;
 
 struct SoundSpec {
     float startHz;
@@ -262,6 +263,7 @@ bool Audio::init() {
         alSourcei(impl->sources[i], AL_BUFFER, static_cast<ALint>(impl->buffers[i]));
         alSourcei(impl->sources[i], AL_SOURCE_RELATIVE, AL_TRUE);
         alSourcef(impl->sources[i], AL_ROLLOFF_FACTOR, 0.f);
+        alSourcef(impl->sources[i], AL_GAIN, EFFECT_SOURCE_GAIN);
         if (alGetError() != AL_NO_ERROR) {
             std::fprintf(stderr, "Audio: could not configure a sound source; sound is disabled.\n");
             impl->shutdown();
