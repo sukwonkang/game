@@ -2,7 +2,7 @@
 
 void Game::Impl::updateJumperRespawns(float dt) {
     for (Jumper& j : jumpers) {
-        if (!j.dead || j.playerKilled || j.guardian) continue;
+        if (!j.dead || j.guardian) continue;
         j.respawnTimer -= dt;
         if (j.respawnTimer <= 0.f) respawnJumper(j);
     }
@@ -42,7 +42,7 @@ void Game::Impl::respawnJumper(Jumper& j) {
     j.recoveryPlatform = -1;
     j.recoveryJumpsRemaining = 3;
     j.armor = j.spawnArmor;
-    j.delay = rf(1.f, 1.8f);
+    j.delay = 0.f;
     j.stun = j.abilityTimer = 0.f;
     j.abilityCooldown = rf(0.7f, 1.4f);
     j.shotCooldown = rf(0.8f, 1.5f);
@@ -50,6 +50,7 @@ void Game::Impl::respawnJumper(Jumper& j) {
     j.rivalTimer = 0.f;
     j.rivalCooldown = 1.2f;
     j.rivalIntercept = false;
+    j.playerKilled = false;
     j.dead = false;
     j.respawnTimer = 0.f;
 }
@@ -57,7 +58,8 @@ void Game::Impl::respawnJumper(Jumper& j) {
 void Game::Impl::markJumperForRespawn(Jumper& j) {
     if (j.dead) return;
     j.dead = true;
-    j.respawnTimer = j.rival ? 7.f : rf(4.f, 7.f);
+    j.playerKilled = false;
+    j.respawnTimer = j.rival ? 2.8f : rf(2.2f, 3.8f);
 }
 
 bool Game::Impl::jumperCanUsePlatform(const Platform& p) const {
@@ -189,7 +191,7 @@ void Game::Impl::updateRivalEncounter(float dt) {
     rival.a.grounded = true;
     rival.a.ground = bestPlatform;
     setJumperSpawnPoint(rival);
-    rival.delay = 0.85f;
+    rival.delay = 0.f;
     rival.rivalCooldown = 1.2f;
     jumpers.push_back(rival);
 
@@ -233,13 +235,10 @@ void Game::Impl::updateRival(Jumper& j, float dt) {
 
     switch (j.rivalMode) {
         case RivalMode::HUNT: {
-            if (distance > 720.f) {
-                a.vx = approach(a.vx, 0.f, 700.f * dt);
-                break;
-            }
             const float predictedX = pl.x + pl.vx * 0.18f;
             const int dir = predictedX > a.x + 8.f ? 1 : predictedX < a.x - 8.f ? -1 : 0;
-            const float speed = std::min(300.f, 235.f + level * 6.f);
+            const float speed = std::min(520.f, 235.f + level * 6.f +
+                                                  std::clamp((distance - 260.f) * 0.24f, 0.f, 280.f));
             a.vx = approach(a.vx, dir * speed, 1800.f * dt);
 
             const bool nearCeiling = a.y > WH - 240.f;
@@ -378,7 +377,7 @@ void Game::Impl::shootJumperProjectile(Jumper& j, float dx, EnemyProjectileType 
 }
 
 void Game::Impl::updateJumper(Jumper& j, float dt) {
-    if (j.dead || j.netCaptured || j.netThrown || !jumperOnScreen(j.a)) return;
+    if (j.dead || j.netCaptured || j.netThrown) return;
     if (j.guardian) {
         updatePrisonGuard(j, dt);
         return;
@@ -417,7 +416,9 @@ void Game::Impl::updateJumper(Jumper& j, float dt) {
     } else {
         float dx = pl.x - a.x;
         int dir = std::fabs(dx) < 10.f ? 0 : (dx > 0 ? 1 : -1);
-        float speed = std::min(320.f, 205.f + level * 13.f);
+        const float distance = std::hypot(dx, pl.y - a.y);
+        float speed = std::min(520.f, 205.f + level * 13.f +
+                                        std::clamp((distance - 240.f) * 0.24f, 0.f, 300.f));
         if (j.species == JumperSpecies::SKITTER) speed *= 1.45f;
         else if (j.species == JumperSpecies::BULWARK) speed *= 0.72f;
         else if (j.species == JumperSpecies::ALPHA) speed *= 1.15f;
@@ -515,7 +516,7 @@ void Game::Impl::updateBeeJumper(Jumper& j, float dt) {
     const float distance = std::hypot(dx, dy);
     const bool active = j.delay <= 0.f && j.stun <= 0.f;
 
-    if (active && distance < 480.f) {
+    if (active) {
         const float orbit = worldTime * 1.4f + j.seed;
         targetX = pl.x + std::cos(orbit) * 76.f;
         targetY = pl.y + pl.h * 0.55f + std::sin(orbit) * 48.f;
@@ -608,25 +609,23 @@ void Game::Impl::updatePatrolEnemies(float dt) {
     }
 }
 
-void Game::Impl::performSaberSlash() {
-    constexpr float slashDuration = 0.24f;
-    saberSlashTimer = slashDuration;
-    saberSlashCooldown = 0.52f;
-    audio.play(SoundEffect::SaberSlash);
-    cutGrassNearPlayer();
-
+void Game::Impl::performSaberSlash(bool automatic) {
     int targetIndex = -1;
     float targetCost = std::numeric_limits<float>::max();
     for (int i = 0; i < static_cast<int>(jumpers.size()); i++) {
         const Jumper& j = jumpers[i];
         if (j.dead || j.netCaptured || j.netThrown || j.delay > 0.f ||
             (j.guardian && !prisonGuardAlive)) continue;
-        const float forwardDistance = (j.a.x - pl.x) * faceDir;
+        const float dx = j.a.x - pl.x;
+        const float forwardDistance = dx * faceDir;
         const float verticalDistance =
             std::fabs((j.a.y + j.a.h * 0.5f) - (pl.y + pl.h * 0.5f));
-        if (forwardDistance < -10.f || forwardDistance > 112.f || verticalDistance > 58.f)
+        if (automatic) {
+            if (std::fabs(dx) > 142.f || verticalDistance > 82.f) continue;
+        } else if (forwardDistance < -10.f || forwardDistance > 112.f || verticalDistance > 58.f) {
             continue;
-        const float cost = forwardDistance + verticalDistance * 0.7f;
+        }
+        const float cost = (automatic ? std::fabs(dx) : forwardDistance) + verticalDistance * 0.7f;
         if (cost < targetCost) {
             targetCost = cost;
             targetIndex = i;
@@ -636,18 +635,33 @@ void Game::Impl::performSaberSlash() {
     for (int i = 0; i < static_cast<int>(patrolEnemies.size()); ++i) {
         const PatrolEnemy& enemy = patrolEnemies[i];
         if (enemy.dead || enemy.netCaptured || enemy.netThrown) continue;
-        const float forwardDistance = (enemy.a.x - pl.x) * faceDir;
+        const float dx = enemy.a.x - pl.x;
+        const float forwardDistance = dx * faceDir;
         const float verticalDistance =
             std::fabs((enemy.a.y + enemy.a.h * 0.5f) - (pl.y + pl.h * 0.5f));
-        if (forwardDistance < -10.f || forwardDistance > 112.f || verticalDistance > 58.f)
+        if (automatic) {
+            if (std::fabs(dx) > 142.f || verticalDistance > 82.f) continue;
+        } else if (forwardDistance < -10.f || forwardDistance > 112.f || verticalDistance > 58.f) {
             continue;
-        const float cost = forwardDistance + verticalDistance * 0.7f;
+        }
+        const float cost = (automatic ? std::fabs(dx) : forwardDistance) + verticalDistance * 0.7f;
         if (cost < targetCost) {
             targetCost = cost;
             patrolTarget = i;
             targetIndex = -1;
         }
     }
+    if (automatic && targetIndex < 0 && patrolTarget < 0) return;
+    if (automatic) {
+        const float targetX = targetIndex >= 0 ? jumpers[targetIndex].a.x
+                                               : patrolEnemies[patrolTarget].a.x;
+        faceDir = targetX >= pl.x ? 1 : -1;
+    }
+    saberSlashTimer = 0.24f;
+    saberSlashCooldown = 0.38f;
+    audio.play(SoundEffect::SaberSlash);
+    cutGrassNearPlayer();
+
     if (targetIndex < 0 && patrolTarget >= 0) {
         PatrolEnemy& target = patrolEnemies[patrolTarget];
         target.dead = true;
@@ -674,6 +688,7 @@ void Game::Impl::performSaberSlash() {
     } else {
         target.dead = true;
         target.playerKilled = true;
+        target.respawnTimer = rf(2.2f, 3.8f);
         levelKills++;
         if (target.rival) announceRivalDefeat();
     }
@@ -705,6 +720,7 @@ void Game::Impl::collidePlayerJumpers(float dt) {
             } else {
                 j.dead = true;
                 j.playerKilled = true;
+                j.respawnTimer = rf(2.2f, 3.8f);
                 levelKills++;
                 if (j.rival) announceRivalDefeat();
             }

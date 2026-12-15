@@ -28,7 +28,7 @@ static constexpr float JUMP_V = 760.f;     // ~152 px jump
 static constexpr float SPRING_V = 1150.f;  // spring platform (~348 px)
 static constexpr float PARACHUTE_FALL_SPEED = 320.f;
 static constexpr float P_SPEED = 300.f;
-static constexpr float JUMPER_FOLLOW_DISTANCE = 260.f;
+static constexpr float JUMPER_FOLLOW_DISTANCE = 24000.f;
 static constexpr float WH = 2450.f;        // world height (world y is up)
 static constexpr float CEIL_Y = WH - 18.f; // spikes
 static constexpr float LAVA_Y = 12.f;      // lava top
@@ -53,7 +53,7 @@ static constexpr float PURSUIT_ZONE_SPEED = 12.f;
 static constexpr float PURSUIT_ZONE_DAMAGE = 14.f;
 static constexpr float SLOW_TIME_DURATION = 5.f;
 static constexpr float SLOW_TIME_SCALE = 0.25f;
-static constexpr bool SHOW_PREQUEL = false;
+static constexpr bool SHOW_PREQUEL = true;
 static constexpr bool ENABLE_AIS = true;
 
 enum PType { P_NORMAL, P_CAR_PLATFORM, P_PRISON, P_BROKEN, P_SPRING, P_TELEPORT, P_ICE, P_CONVEYOR, P_BLINK, P_SPIKE, P_MOVING, P_CHECKPOINT, P_BRIDGE, P_TILTING };
@@ -583,7 +583,7 @@ private:
     void updatePatrolEnemies(float dt);
 
     // ------------------------------------------------------------------ interactions
-    void performSaberSlash();
+    void performSaberSlash(bool automatic = false);
 
     void collidePlayerJumpers(float dt);
 

@@ -663,6 +663,24 @@ void Game::Impl::drawPlayer(Renderer& R) {
         R.rect(sx - 3, sy - 3, 2, pl.h + 6, shield);
         R.rect(sx + pl.w + 1, sy - 3, 2, pl.h + 6, shield);
     }
+    if (pose != PlayerPose::DEAD && saberSlashTimer <= 0.f) {
+        const float handX = sx + pl.w * 0.5f + faceDir * 8.f;
+        const float handY = sy + pl.h * 0.56f;
+        R.rect(handX - faceDir * 3.f - 2.f, handY - 2.f, 4.f, 9.f,
+               {0.32f, 0.18f, 0.1f, 1.f});
+        R.rect(handX - faceDir * 7.f, handY, 14.f, 3.f,
+               {0.92f, 0.68f, 0.22f, 1.f});
+        for (int i = 0; i < 8; ++i) {
+            const float along = 5.f + i * 5.f;
+            const float px = handX + faceDir * along * 0.72f;
+            const float py = handY - along * 0.7f;
+            const float edge = 5.f - i * 0.3f;
+            R.rect(px - edge * 0.5f, py - edge * 0.5f, edge, edge,
+                   {0.08f, 0.34f, 0.72f, 1.f});
+            R.rect(px - edge * 0.22f, py - edge * 0.22f, edge * 0.44f, edge * 0.44f,
+                   {0.82f, 0.94f, 1.f, 1.f});
+        }
+    }
     if (saberSlashTimer > 0.f) {
         const float progress = 1.f - saberSlashTimer / 0.24f;
         const float centerX = sx + pl.w * 0.5f;

@@ -241,7 +241,7 @@ void Game::Impl::loadLevel(int lv) {
         }
         j.a.x = platform.x + rf(j.a.w * 0.5f, platform.w - j.a.w * 0.5f);
         j.a.y = platform.y; j.a.grounded = true; j.a.ground = platformIndex;
-        j.delay = rf(0.f, 1.1f);
+        j.delay = 0.f;
         setJumperSpawnPoint(j);
         jumpers.push_back(j);
     }
@@ -1237,6 +1237,7 @@ void Game::Impl::updateNetEnemies(float dt) {
                 jumper.netThrown = false;
                 jumper.dead = true;
                 jumper.playerKilled = true;
+                jumper.respawnTimer = rf(2.2f, 3.8f);
                 ++levelKills;
                 bonus += 100;
                 if (jumper.rival) announceRivalDefeat();
@@ -1442,6 +1443,7 @@ void Game::Impl::updateFireball(float dt) {
                 } else {
                     j.dead = true;
                     j.playerKilled = true;
+                    j.respawnTimer = rf(2.2f, 3.8f);
                     levelKills++;
                     bonus += 100;
                     if (j.rival) announceRivalDefeat();

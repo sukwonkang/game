@@ -632,17 +632,15 @@ void Game::Impl::step(float dt) {
         updateJumperRespawns(worldDt);
         if (!wasInTransit) updateRivalEncounter(worldDt);
         for (auto& j : jumpers) updateJumper(j, worldDt);
-        jumpers.erase(std::remove_if(jumpers.begin(), jumpers.end(),
-                                     [](const Jumper& j) { return j.dead && j.playerKilled; }), jumpers.end());
         updateFireball(dt);
         updateEnemyProjectiles(worldDt, !wasInTransit);
         if (!wasInTransit && !over) {
             if (rEdge && !arrived && jumping && !pl.grounded &&
                 saberSlashCooldown <= 0.f)
                 performSaberSlash();
+            else if (saberSlashCooldown <= 0.f)
+                performSaberSlash(true);
             collidePlayerJumpers(dt);
-            jumpers.erase(std::remove_if(jumpers.begin(), jumpers.end(),
-                                         [](const Jumper& j) { return j.dead && j.playerKilled; }), jumpers.end());
             collidePatrolEnemies(dt);
             collideHazards(dt);
             updateCoins();
