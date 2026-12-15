@@ -691,8 +691,6 @@ private:
 
     void drawKeyBadge(Renderer& R, float centerX, KeyAction action) const;
 
-    static std::array<unsigned char, 7> prologueGlyph(char c);
-
     void drawPrologueText(Renderer& R, std::string_view text, float x, float y,
                           float scale, float maxWidth, float lineHeight, Color color) const;
 

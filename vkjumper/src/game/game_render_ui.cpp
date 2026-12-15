@@ -1,4 +1,5 @@
 #include "game_impl.h"
+#include "ubuntu_sans_glyphs.h"
 
 void Game::Impl::drawKeyBadge(Renderer& R, float centerX, KeyAction action) const {
     std::string label = keyName(boundKey(action));
@@ -9,71 +10,19 @@ void Game::Impl::drawKeyBadge(Renderer& R, float centerX, KeyAction action) cons
                      76.f, 0.8f, 18.f, 9.f, {1.f, 1.f, 1.f, 1.f});
 }
 
-std::array<unsigned char, 7> Game::Impl::prologueGlyph(char c) {
-    static constexpr unsigned char lowercase[26][7] = {
-        {0, 0, 14, 1, 15, 17, 15}, {16, 16, 30, 17, 17, 17, 30},
-        {0, 0, 14, 16, 16, 17, 14}, {1, 1, 15, 17, 17, 17, 15},
-        {0, 0, 14, 17, 31, 16, 14}, {6, 9, 8, 28, 8, 8, 8},
-        {0, 0, 15, 17, 15, 1, 14}, {16, 16, 30, 17, 17, 17, 17},
-        {4, 0, 12, 4, 4, 4, 14}, {2, 0, 6, 2, 2, 18, 12},
-        {16, 16, 18, 20, 24, 20, 18}, {12, 4, 4, 4, 4, 4, 14},
-        {0, 0, 26, 21, 21, 21, 21}, {0, 0, 30, 17, 17, 17, 17},
-        {0, 0, 14, 17, 17, 17, 14}, {0, 0, 30, 17, 30, 16, 16},
-        {0, 0, 15, 17, 15, 1, 1}, {0, 0, 22, 25, 16, 16, 16},
-        {0, 0, 15, 16, 14, 1, 30}, {8, 8, 28, 8, 8, 9, 6},
-        {0, 0, 17, 17, 17, 19, 13}, {0, 0, 17, 17, 17, 10, 4},
-        {0, 0, 17, 17, 21, 21, 10}, {0, 0, 17, 10, 4, 10, 17},
-        {0, 0, 17, 17, 15, 1, 14}, {0, 0, 31, 2, 4, 8, 31}
-    };
-    static constexpr unsigned char alphabet[26][7] = {
-        {14, 17, 17, 31, 17, 17, 17}, {30, 17, 17, 30, 17, 17, 30},
-        {14, 17, 16, 16, 16, 17, 14}, {30, 17, 17, 17, 17, 17, 30},
-        {31, 16, 16, 30, 16, 16, 31}, {31, 16, 16, 30, 16, 16, 16},
-        {14, 17, 16, 23, 17, 17, 15}, {17, 17, 17, 31, 17, 17, 17},
-        {31, 4, 4, 4, 4, 4, 31}, {7, 2, 2, 2, 18, 18, 12},
-        {17, 18, 20, 24, 20, 18, 17}, {16, 16, 16, 16, 16, 16, 31},
-        {17, 27, 21, 21, 17, 17, 17}, {17, 25, 21, 19, 17, 17, 17},
-        {14, 17, 17, 17, 17, 17, 14}, {30, 17, 17, 30, 16, 16, 16},
-        {14, 17, 17, 17, 21, 18, 13}, {30, 17, 17, 30, 20, 18, 17},
-        {15, 16, 16, 14, 1, 1, 30}, {31, 4, 4, 4, 4, 4, 4},
-        {17, 17, 17, 17, 17, 17, 14}, {17, 17, 17, 17, 17, 10, 4},
-        {17, 17, 17, 21, 21, 21, 10}, {17, 17, 10, 4, 10, 17, 17},
-        {17, 17, 10, 4, 4, 4, 4}, {31, 1, 2, 4, 8, 16, 31}
-    };
-    if (c >= 'a' && c <= 'z') {
-        std::array<unsigned char, 7> rows{};
-        std::copy_n(lowercase[c - 'a'], rows.size(), rows.begin());
-        return rows;
-    }
-    if (c >= 'A' && c <= 'Z') {
-        std::array<unsigned char, 7> rows{};
-        std::copy_n(alphabet[c - 'A'], rows.size(), rows.begin());
-        return rows;
-    }
-    switch (c) {
-        case '0': return {14, 17, 19, 21, 25, 17, 14};
-        case '1': return {4, 12, 4, 4, 4, 4, 14};
-        case '2': return {14, 17, 1, 2, 4, 8, 31};
-        case '3': return {30, 1, 1, 14, 1, 1, 30};
-        case '4': return {2, 6, 10, 18, 31, 2, 2};
-        case '5': return {31, 16, 16, 30, 1, 1, 30};
-        case '6': return {14, 16, 16, 30, 17, 17, 14};
-        case '7': return {31, 1, 2, 4, 8, 8, 8};
-        case '8': return {14, 17, 17, 14, 17, 17, 14};
-        case '9': return {14, 17, 17, 15, 1, 1, 14};
-        case ',': return {0, 0, 0, 0, 0, 4, 8};
-        case '.': return {0, 0, 0, 0, 0, 6, 6};
-        case '-': return {0, 0, 0, 31, 0, 0, 0};
-        case ':': return {0, 6, 6, 0, 6, 6, 0};
-        case ';': return {0, 6, 6, 0, 6, 4, 8};
-        case '?': return {14, 17, 1, 2, 4, 0, 4};
-        default: return {};
-    }
-}
-
 void Game::Impl::drawPrologueText(Renderer& R, std::string_view text, float x, float y,
                           float scale, float maxWidth, float lineHeight, Color color) const {
-    const float advance = scale * 6.f;
+    constexpr float fontScale = 0.4f;
+    const float pixelScale = scale * fontScale;
+    const auto glyphFor = [](char c) -> const UbuntuSans::Glyph& {
+        const unsigned char code = static_cast<unsigned char>(c);
+        const size_t index = code >= 32 && code <= 126 ? code - 32 : '?' - 32;
+        return UbuntuSans::glyphs[index];
+    };
+    const auto charAdvance = [&](char c) {
+        const float width = glyphFor(c).advance * pixelScale;
+        return c == ' ' ? std::max(width, scale * 3.2f) : width;
+    };
     float cx = x, cy = y;
     size_t pos = 0;
     while (pos < text.size()) {
@@ -84,30 +33,42 @@ void Game::Impl::drawPrologueText(Renderer& R, std::string_view text, float x, f
             continue;
         }
         if (text[pos] == ' ') {
-            cx += advance;
+            cx += charAdvance(' ');
             pos++;
             continue;
         }
         size_t end = text.find_first_of(" \n", pos);
         if (end == std::string_view::npos) end = text.size();
-        const float wordWidth = static_cast<float>(end - pos) * advance;
+        float wordWidth = 0.f;
+        for (size_t i = pos; i < end; ++i) {
+            if (i + 2 < end && text[i] == '\xE2' && text[i + 1] == '\x80' && text[i + 2] == '\x94') {
+                wordWidth += scale * 9.6f;
+                i += 2;
+            } else {
+                wordWidth += charAdvance(text[i]);
+            }
+        }
         if (cx > x && cx + wordWidth > x + maxWidth) {
             cx = x;
             cy += lineHeight;
         }
         while (pos < end) {
             if (pos + 2 < end && text[pos] == '\xE2' && text[pos + 1] == '\x80' && text[pos + 2] == '\x94') {
-                R.rect(cx, cy + 3.f * scale, advance * 1.5f, scale, color);
-                cx += advance * 1.6f;
+                R.rect(cx, cy + 3.f * scale, scale * 9.f, scale, color);
+                cx += scale * 9.6f;
                 pos += 3;
                 continue;
             }
-            const auto rows = prologueGlyph(text[pos]);
-            for (int row = 0; row < 7; row++)
-                for (int col = 0; col < 5; col++)
-                    if (rows[row] & (1 << (4 - col)))
-                        R.rect(cx + col * scale, cy + row * scale, scale - 0.2f, scale - 0.2f, color);
-            cx += advance;
+            const auto& glyph = glyphFor(text[pos]);
+            for (uint16_t i = 0; i < glyph.spanCount; ++i) {
+                const auto& span = UbuntuSans::spans[glyph.spanOffset + i];
+                Color antialiased = color;
+                antialiased.a *= span.coverage / 255.f;
+                R.rect(cx + (glyph.left + span.x0) * pixelScale,
+                       cy + (static_cast<int>(span.y) - glyph.top) * pixelScale,
+                       (span.x1 - span.x0) * pixelScale, pixelScale, antialiased);
+            }
+            cx += charAdvance(text[pos]);
             pos++;
         }
     }

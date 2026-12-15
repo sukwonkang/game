@@ -17,6 +17,7 @@ Jumpers pause off-screen and only pursue when you get close. The camera only fol
 - `src/audio/`: audio playback and interface
 - `src/platform/android/`: Android NativeActivity input and GLFW compatibility
 - `shaders/`: shared GLSL shader sources
+- `assets/fonts/`: bundled Ubuntu Sans font and licence; glyph masks are baked into `src/game/ubuntu_sans_glyphs.h` by `tools/generate_bitmap_font.py`
 - `android/`: Gradle app, manifest, and packaged Android shader assets
 - `CMake/`: cross-compilation toolchain files
 - `dist/`: portable release packages; generated local build trees are kept out of Git
