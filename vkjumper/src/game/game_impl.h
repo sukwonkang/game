@@ -1,6 +1,16 @@
 #pragma once
 #include "game.h"
 #include "audio.h"
+#include "mythic_campaign.h"
+#include "mythic_realm_codex.h"
+#include "mythic_bestiary.h"
+#include "mythic_dialogue_bank.h"
+#include "mythic_quest_archive.h"
+#include "mythic_scene_director.h"
+#include "mythic_landmark_gallery.h"
+#include "mythic_ending_archive.h"
+#include "mythic_memory_bond.h"
+#include "player_roster.h"
 
 #include <algorithm>
 #include <array>
@@ -51,12 +61,33 @@ static constexpr float SPIKE_DAMAGE_RATE = 62.f;
 static constexpr float PURSUIT_ZONE_WARNING = 8.f;
 static constexpr float PURSUIT_ZONE_SPEED = 12.f;
 static constexpr float PURSUIT_ZONE_DAMAGE = 14.f;
+static constexpr float KILL_COMBO_WINDOW = 3.f;
+static constexpr int MAX_KILL_COMBO_POPUPS = 12;
+static constexpr float ENEMY_CONTACT_SLOP = 2.5f;
+static constexpr float ENEMY_PUSH_SPEED = 26.f;
+static constexpr float FLOW_MAX = 100.f;
+static constexpr float FLOW_MOVE_GAIN = 9.f;
+static constexpr float FLOW_DECAY = 11.f;
+static constexpr float FLOW_SURGE_DURATION = 6.f;
+static constexpr float FLOW_SURGE_MULTIPLIER = 1.5f;
+static constexpr float ADRENALINE_THRESHOLD = 0.35f;
+static constexpr float ADRENALINE_MULTIPLIER = 1.25f;
+static constexpr float OVERDRIVE_DURATION = 5.f;
+static constexpr float OVERDRIVE_MULTIPLIER = 1.25f;
+static constexpr float OVERDRIVE_FLOW_MULTIPLIER = 1.5f;
+static constexpr int OVERDRIVE_COMBO_STEP = 5;
+static constexpr float AETHER_MOTE_LIFETIME = 9.f;
+static constexpr float AETHER_MOTE_MAGNET_RADIUS = 128.f;
+static constexpr float AETHER_MOTE_PICKUP_RADIUS = 24.f;
 static constexpr float SLOW_TIME_DURATION = 5.f;
 static constexpr float SLOW_TIME_SCALE = 0.25f;
+static constexpr float AIRBORNE_ROLL_DURATION = 0.58f;
+static constexpr float TORNADO_SPIN_SPEED = 4.f * PI_F;
 static constexpr bool SHOW_PREQUEL = false;
 static constexpr bool ENABLE_AIS = true;
 
 enum PType { P_NORMAL, P_CAR_PLATFORM, P_PRISON, P_BROKEN, P_SPRING, P_TELEPORT, P_ICE, P_CONVEYOR, P_BLINK, P_SPIKE, P_MOVING, P_CHECKPOINT, P_BRIDGE, P_TILTING };
+enum class PlatformAction { NONE, SWEEPER, TURRET, GEYSER, FAN, SPIKES, CRUSHER, ORBITER, PENDULUM, VORTEX };
 enum PowerType { POWER_NONE, POWER_SHIELD, POWER_SPEED, POWER_JUMP, POWER_PARACHUTE, POWER_HEALTH };
 enum class ChestRewardType { COINS, GEMS, POWERUP, EXTRA_LIFE };
 enum class KeyAction : std::size_t {
@@ -77,11 +108,26 @@ struct Platform {
     PowerType power = POWER_NONE;
     PowerType chestPower = POWER_NONE;
     bool fixed = false, stood = false, solid = true, coin = false, gem = false;
+    bool questRelic = false;
     bool hasBuilding = false;
     bool hasChest = false, chestOpened = false;
     ChestRewardType chestReward = ChestRewardType::COINS;
     int chestAmount = 0;
     float chestOffset = 0.f, chestOpenTimer = 0.f;
+    float landPulse = 0.f;   // short landing/activation pulse, 1 -> 0
+    bool teleportSpent = false; // one-use portal pair: both pads go inert after a warp
+
+    // Living-ruin machinery mounted on some ordinary platforms. These are
+    // deliberately separate from PType so a platform can keep its normal,
+    // readable walkable silhouette while still carrying a moving threat or a
+    // launch vent.
+    PlatformAction action = PlatformAction::NONE;
+    int actionState = 0;       // turret: 0 idle, 1 charging
+    bool actionLeft = false;   // turret anchor / sweep starting side
+    float actionPhase = 0.f;
+    float actionTimer = 0.f;
+    float actionCooldown = 0.f;
+    float actionFlash = 0.f;
 };
 
 struct Actor {
@@ -169,9 +215,10 @@ struct PursuitZone {
 struct Fireball {
     float x = 0, y = 0, lifetime = 0;
     int direction = 1;
+    float speed = 900.f;
 };
 
-enum class EnemyProjectileType { FIRE, FROST, TOXIC, GUST };
+enum class EnemyProjectileType { FIRE, FROST, TOXIC, GUST, RUNE };
 
 struct EnemyProjectile {
     float x = 0, y = 0, vx = 0, vy = 0, lifetime = 0;
@@ -202,6 +249,14 @@ struct ImpactShockwave {
     float x = 0, y = 0, age = 0, duration = 0.42f, strength = 0, maxRadius = 150.f;
 };
 
+struct PlatformParticle {
+    float x = 0, y = 0, vx = 0, vy = 0;
+    float age = 0, lifetime = 0, size = 0;
+    float gravity = -200.f;
+    bool streak = false;
+    Color color{};
+};
+
 struct GrassCut {
     float x = 0, y = 0, expiresAt = 0;
 };
@@ -209,6 +264,25 @@ struct GrassCut {
 struct FoliageParticle {
     float x = 0, y = 0, vx = 0, vy = 0, age = 0, lifetime = 0, size = 0;
     Color color{};
+};
+
+struct BoostParticle {
+    float x = 0, y = 0, vx = 0, vy = 0;
+    float age = 0, lifetime = 0, size = 0;
+    bool smoke = false;
+};
+
+struct AetherMote {
+    float x = 0, y = 0, vx = 0, vy = 0;
+    float age = 0, lifetime = AETHER_MOTE_LIFETIME, phase = 0;
+    int value = 1;
+};
+
+struct KillComboPopup {
+    float x = 0, y = 0;       // world-space kill location (enemy centre)
+    float age = 0, duration = 1.f;
+    int combo = 1;
+    int points = 0;
 };
 
 struct WeatherState {
@@ -257,6 +331,22 @@ public:
     void triggerImpact(float strength, float worldX, float worldY,
                        float hitStop = 0.f, float flash = 0.f);
 
+    void awardPlayerKill(int basePoints, float worldX, float worldY);
+
+    void triggerComboOverdrive();
+
+    void updateAetherMotes(float dt);
+
+    void applyEnemyContactPush(Actor& enemy, float dt);
+
+    void addFlow(float amount);
+
+    void updateFlow(float dt);
+
+    bool adrenalineActive() const;
+
+    float scoreMultiplier() const;
+
     static float smooth01(float value);
 
     WeatherState currentWeather() const;
@@ -270,6 +360,15 @@ public:
     void cutGrassNearPlayer();
 
     void updateFoliageParticles(float dt);
+
+    void spawnPlatformBurst(const Platform& platform, float worldX, float worldY,
+                            float spread, int count, float strength, bool sparks);
+
+    void updatePlatformParticles(float dt);
+
+    void triggerDoubleJumpThrust();
+    void updateDoubleJumpThrust(float dt);
+    void drawDoubleJumpThrust(Renderer& R) const;
 
     void step(float dt);
 
@@ -340,13 +439,17 @@ private:
     std::vector<CelestialBody> celestialBodies;
     std::vector<Hazard> hazards;
     std::vector<Fireball> flameShots;
+    std::vector<Fireball> playerFireShots;
     std::vector<EnemyProjectile> enemyProjectiles;
     std::vector<BloodParticle> bloodParticles;
     std::vector<FallingObject> fallingObjects;
     std::vector<BlastEffect> blastEffects;
     std::vector<ImpactShockwave> impactShockwaves;
+    std::vector<PlatformParticle> platformParticles;
     std::vector<GrassCut> grassCuts;
     std::vector<FoliageParticle> foliageParticles;
+    std::vector<BoostParticle> doubleJumpParticles;
+    std::vector<AetherMote> aetherMotes;
     Actor pl;
     float worldW = 6000.f, camX = 0, camY = 0;
     float backdropWidth = W, backdropHeight = H;
@@ -356,6 +459,14 @@ private:
     float coyote = 0, jbuf = 0, invuln = 0, arrivedTimer = 0;
     float health = MAX_PLAYER_HEALTH, damageSoundTimer = 0;
     float landingSquashTimer = 0, jumpStretchTimer = 0, playerHurtTimer = 0;
+    bool enemyShoveLatched = false;
+    bool enemyShoveContact = false;
+    float flow = 0.f, flowSurgeTimer = 0.f, flowPulse = 0.f;
+    float overdriveTimer = 0.f, overdriveNotifyTimer = 0.f, overdrivePulse = 0.f;
+    int overdrivesTriggered = 0;
+    float doubleJumpThrustTimer = 0.f;
+    float airRollTimer = 0.f;
+    float tornadoSpin = 0.f;
     float respawnEffectTimer = 0, checkpointPulseTimer = 0, checkpointNotifyTimer = 0;
     float chestNotifyTimer = 0;
     ChestRewardType chestNotifyReward = ChestRewardType::COINS;
@@ -369,6 +480,7 @@ private:
     float rocketRideTime = 0, rocketStartX = 0, rocketStartY = 0, rocketTargetX = 0, rocketTargetY = 0;
     float ghostLifeTimer = 0, ghostX = 0, ghostY = 0;
     float fireX = 0, fireY = 0, fireTimer = 0, flamethrowerTimer = 0, flameShotCooldown = 0;
+    float fireCooldown = 0.f;
     float saberSlashTimer = 0, saberSlashCooldown = 0;
     float footstepTimer = 0;
     float netStartX = 0, netStartY = 0, netRideTime = 0, netRideDuration = 0;
@@ -381,11 +493,33 @@ private:
     float selectionCursorX = -1.f, selectionCursorY = -1.f;
     int numberKeysHeld = 0, levelCheatEdge = 0;
     float prologueTime = 0, openingMessageTimer = 0, exitMessageTimer = 0;
+    float missionBriefingTime = 0.f;
     float rivalAirHabit = 0.25f, rivalMessageTimer = 0, rivalSpawnTryTimer = 0;
     int rivalEncounters = 0;
     const char* rivalMessage = "";
+    const char* rivalMessageSpeaker = "THE PURSUER";
     int prologuePage = 0;
     bool showPrologue = SHOW_PREQUEL;
+    bool missionBriefingActive = true;
+    bool missionJournalOpen = false;
+    bool mythicEndingChoiceOpen = false;
+    bool mythicEndingResolved = false;
+    unsigned char mythicEndingChoice = 0;
+    unsigned char mythicEndingMemory = 9;
+    MythicMemoryBond::Bond mythicBond{};
+    MythicMemoryBond::Event mythicBondLastEvent = MythicMemoryBond::Event::ShadeFreed;
+    bool mythicUsedSpringThisLevel = false;
+    bool mythicRecoveredChestThisLevel = false;
+    bool mythicUsedPortalThisLevel = false;
+    bool mythicTouchedLandmarkThisLevel = false;
+    bool mythicCrossedMovingPlatformThisLevel = false;
+    bool mythicChangedElevationThisLevel = false;
+    bool mythicAlternateEndingUnlocked = false;
+    bool journalHeld = false, journalEdge = false;
+    bool rivalDefeatedThisLevel = false;
+    MythicScene::CooldownState mythicSceneCooldowns{};
+    MythicScene::VisualCue activeMythicVisual = MythicScene::VisualCue::None;
+    float activeMythicVisualTimer = 0.f;
     bool jumping = false, over = false, arrived = false, carRiding = false, platformSelectMode = false;
     bool rocketRiding = false;
     bool prisonGuardAlive = false, prisonerFreed = false;
@@ -395,7 +529,7 @@ private:
     bool catapultActive = false, platformPullActive = false;
     int carCharges = FEATURE_CHARGES_PER_LEVEL;
     int rocketCharges = FEATURE_CHARGES_PER_LEVEL;
-    int fireCharges = FEATURE_CHARGES_PER_LEVEL;
+    PlayerRoster::Id selectedCharacter = PlayerRoster::Id::Wayfarer;
     int flamethrowerCharges = FEATURE_CHARGES_PER_LEVEL;
     int netCharges = FEATURE_CHARGES_PER_LEVEL;
     int catapultCharges = FEATURE_CHARGES_PER_LEVEL;
@@ -409,11 +543,26 @@ private:
     float titleTimer = 0, scroll = 0, levelFlash = 0;
     int level = 1, lives = 3, score = 0, bonus = 0, totalCoins = 0;
     int levelKills = 0, levelScoreStart = 0;
+    int killCombo = 0;
+    float killComboTimer = 0.f, killComboPulse = 0.f;
+    std::vector<KillComboPopup> killComboPopups;
     int totalGems = 0, levelCoinsStart = 0, levelGemsStart = 0;
+    int mythicRelicsRecovered = 0;
+    int levelLivesStart = 3;
+    bool realmRelicFound = false;
+    std::array<bool, 10> mythicRelicsByRealm{};
+    std::array<bool, 10> mythicShadesFreed{};
+    std::array<bool, 10> mythicWraithsDefeated{};
+    std::array<bool, 10> mythicVowsCompleted{};
+    std::array<bool, 10> mythicVowMemories{};
+    std::array<unsigned char, 10> mythicContractStages{};
+    std::array<bool, 10> mythicContractsCompleted{};
     int resultPoints = 0, resultCoins = 0, resultGems = 0, resultKills = 0, resultMedal = 0;
     std::vector<int> bestLevelScores;
     std::vector<float> bestLevelTimes;
     bool resultNewBest = false;
+    bool resultNewBestScore = false;
+    bool resultNewBestTime = false;
 
     static constexpr float VOLUME_SLIDER_X = 1030.f;
     static constexpr float VOLUME_SLIDER_W = 150.f;
@@ -424,6 +573,7 @@ private:
     float SY(float wy) const;
     float riseSpeed() const;
     float incomingDamageScale() const;
+    float maxPlayerHealth() const;
 
     static const char* featureText(int lv);
 
@@ -459,6 +609,11 @@ private:
 
     void spawnPlatform(Platform& p, float y, int sg, int row);
 
+    void maybeAssignPlatformAction(Platform& p);
+
+    void ensureIntroPlatformActions();
+    void ensureTeleportPair();
+
     void applyHandcraftedSetPiece();
 
     void spawnPatrolEnemies();
@@ -486,6 +641,43 @@ private:
     void updateFallingObjects(float dt, bool collideWithPlayer);
 
     void updatePlatforms(float dt);
+
+    void updatePlatformActions(float dt);
+
+    float platformSweeperX(const Platform& p) const;
+
+    float platformGeyserStrength(const Platform& p) const;
+
+    float platformGeyserCharge(const Platform& p) const;
+
+    float platformFanStrength(const Platform& p) const;
+
+    float platformFanCharge(const Platform& p) const;
+
+    float platformSpikeExtend(const Platform& p) const;
+
+    float platformSpikeWarning(const Platform& p) const;
+
+    float platformCrusherDrop(const Platform& p) const;
+
+    float platformCrusherCharge(const Platform& p) const;
+
+    void platformOrbiterPos(const Platform& p, float& x, float& y) const;
+
+    void platformPendulumPos(const Platform& p, float& x, float& y,
+                             float& angle) const;
+
+    float platformPendulumStrength(const Platform& p) const;
+
+    float platformPendulumCharge(const Platform& p) const;
+
+    void platformVortexCore(const Platform& p, float& x, float& y) const;
+
+    float platformVortexStrength(const Platform& p) const;
+
+    float platformVortexCharge(const Platform& p) const;
+
+    float platformTurretX(const Platform& p) const;
 
     // ------------------------------------------------------------------ physics
     float platformSurfaceY(const Platform& p, float x, bool previous = false) const;
@@ -589,9 +781,13 @@ private:
 
     void collidePatrolEnemies(float dt);
 
+    bool collidePlatformActions(float dt);
+
     void collideHazards(float dt);
 
     bool applyContactDamage(float damagePerSecond, float dt);
+
+    bool applyContactDamageAmount(float amount);
 
     void applyPoisonDamage();
 
@@ -646,8 +842,22 @@ private:
 
     void drawFallingObjects(Renderer& R) const;
 
+    void drawPlatformAction(Renderer& R, const Platform& p) const;
+
+    void drawAetherMotes(Renderer& R) const;
+
     void drawPlatformBuilding(Renderer& R, const Platform& p, float sx, float sy,
                               float alpha) const;
+
+    void drawPlatformUnderstructure(Renderer& R, const Platform& p, float sx, float sy,
+                                    float bodyHeight, Color body, Color accent,
+                                    float alpha) const;
+
+    void drawPlatformBiomeDressing(Renderer& R, const Platform& p, float sx, float sy,
+                                   float bodyHeight, Color top, Color body, Color accent,
+                                   float alpha, float seed) const;
+
+    void drawPlatformParticles(Renderer& R) const;
 
     void drawPlatform(Renderer& R, const Platform& p);
 
@@ -700,6 +910,16 @@ private:
 
     void drawOpeningMessage(Renderer& R) const;
 
+    void drawGodMissionBriefing(Renderer& R) const;
+
+    void drawMythicJournal(Renderer& R) const;
+    void drawMythicEnding(Renderer& R) const;
+    void dispatchMythicScene(MythicScene::EventKind event, bool firstVisit = false);
+    void recordMythicContractBeat(unsigned char stage);
+    void recordMythicBondEvent(MythicMemoryBond::Event event);
+    void evaluateMythicVow();
+    void drawMythicSceneCue(Renderer& R) const;
+
     void drawExitLockedMessage(Renderer& R) const;
 
     void drawSettingsMenu(Renderer& R) const;
@@ -722,6 +942,10 @@ private:
     void drawCheckpointNotification(Renderer& R) const;
 
     void drawChestNotification(Renderer& R) const;
+
+    void drawKillCombo(Renderer& R) const;
+
+    void drawComboOverdrive(Renderer& R) const;
 
     void drawResultsOverlay(Renderer& R) const;
 };

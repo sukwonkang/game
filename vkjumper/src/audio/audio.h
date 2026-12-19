@@ -31,6 +31,18 @@ enum class SoundEffect {
     SelectionCancel,
     LevelComplete,
     SaberSlash,
+    CharacterSelect,
+    FireImpact,
+    RuneShot,
+    Geyser,
+    EnemyShove,
+    CrusherSlam,
+    SpikeTrap,
+    FanUpdraft,
+    PendulumWhoosh,
+    VortexPull,
+    MotePickup,
+    Overdrive,
     Count
 };
 

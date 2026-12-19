@@ -76,6 +76,7 @@ void Game::Impl::input() {
     bool b = K(boundKey(KeyAction::CATAPULT)), h = K(boundKey(KeyAction::PULL));
     bool v = K(boundKey(KeyAction::BRIDGE)), y = K(boundKey(KeyAction::ROCKET));
     bool t = K(boundKey(KeyAction::PLATFORM)), z = K(boundKey(KeyAction::SLOW));
+    bool journal = K(GLFW_KEY_J);
     bool esc = K(GLFW_KEY_ESCAPE);
     bool volumeDown = K(GLFW_KEY_MINUS) || K(GLFW_KEY_KP_SUBTRACT);
     bool volumeUp = K(GLFW_KEY_EQUAL) || K(GLFW_KEY_KP_ADD);
@@ -128,14 +129,16 @@ void Game::Impl::input() {
     if (y && !rocketHeld) rocketEdge = true;
     if (t && !transformHeld) transformEdge = true;
     if (z && !slowTimeHeld) slowTimeEdge = true;
+    if (journal && !journalHeld) journalEdge = true;
     if (click && !selectionClickHeld) selectionClickEdge = true;
     if (esc && !escapeHeld) escapeEdge = true;
     if (volumeDown && !volumeDownHeld) volumeDownEdge = true;
     if (volumeUp && !volumeUpHeld) volumeUpEdge = true;
     jumpHeld = j; downHeld = d; rHeld = r; enterHeld = e; carHeld = c; fireHeld = f; flamethrowerHeld = x; netHeld = g; catapultHeld = b; platformPullHeld = h; bridgeHeld = v; rocketHeld = y; transformHeld = t; slowTimeHeld = z;
+    journalHeld = journal;
     volumeDownHeld = volumeDown; volumeUpHeld = volumeUp;
     selectionClickHeld = click; escapeHeld = esc;
-    if (escapeEdge && !platformSelectMode) {
+    if (escapeEdge && !platformSelectMode && !missionJournalOpen) {
         settingsMenuOpen = !settingsMenuOpen;
         settingsUpHeld = settingsDownHeld = settingsLeftHeld = settingsRightHeld = false;
     }
@@ -529,6 +532,127 @@ void Game::Impl::updateFoliageParticles(float dt) {
                     grassCuts.end());
 }
 
+void Game::Impl::spawnPlatformBurst(const Platform& platform, float worldX, float worldY,
+                                    float spread, int count, float strength, bool sparks) {
+    if (count <= 0) return;
+    constexpr std::size_t limit = 220;
+    while (platformParticles.size() + static_cast<std::size_t>(count) > limit &&
+           !platformParticles.empty())
+        platformParticles.erase(platformParticles.begin());
+
+    Color base;
+    if (sparks) {
+        switch (platform.t) {
+            case P_SPRING: base = {1.f, 0.58f, 0.92f, 1.f}; break;
+            case P_TELEPORT: base = {0.42f, 1.f, 0.96f, 1.f}; break;
+            case P_CHECKPOINT: base = {1.f, 0.90f, 0.42f, 1.f}; break;
+            case P_BLINK: base = {0.88f, 0.70f, 1.f, 1.f}; break;
+            case P_CONVEYOR: base = {1.f, 0.72f, 0.29f, 1.f}; break;
+            case P_ICE: base = {0.84f, 0.98f, 1.f, 1.f}; break;
+            default:
+                base = mixColor({1.f, 0.92f, 0.55f, 1.f},
+                                backgroundThemeForStyle(worldArtStyle).accent, 0.48f);
+                break;
+        }
+    } else {
+        switch (worldArtStyle) {
+            case 0: base = {0.82f, 0.78f, 0.62f, 0.96f}; break;
+            case 1: base = {0.93f, 0.76f, 0.48f, 0.96f}; break;
+            case 2: base = {0.62f, 0.84f, 0.46f, 0.96f}; break;
+            case 3: base = {0.64f, 0.52f, 0.78f, 0.96f}; break;
+            case 4: base = {0.48f, 0.88f, 1.f, 0.96f}; break;
+            case 5: base = {0.74f, 0.66f, 1.f, 0.96f}; break;
+            default: base = {0.80f, 0.80f, 0.74f, 0.96f}; break;
+        }
+        if ((worldArtStyle == 0 || worldArtStyle == 2) && (count > 4) &&
+            (rng() % 3 == 0))
+            base = mixColor(base, {0.26f, 0.62f, 0.24f, 1.f}, 0.58f);
+    }
+
+    for (int i = 0; i < count; ++i) {
+        PlatformParticle particle;
+        particle.x = worldX + rf(-spread, spread);
+        particle.y = worldY + rf(0.f, 3.f);
+        const float side = rf(-1.f, 1.f);
+        if (sparks) {
+            particle.vx = side * rf(34.f, 152.f) * strength;
+            particle.vy = rf(76.f, 310.f) * strength;
+            particle.gravity = -215.f;
+            particle.lifetime = rf(0.26f, 0.58f);
+            particle.size = rf(2.4f, 4.8f) * (0.82f + 0.24f * strength);
+            particle.streak = true;
+        } else {
+            particle.vx = side * rf(22.f, 94.f) * (0.55f + 0.45f * strength);
+            particle.vy = rf(26.f, 124.f) * strength;
+            particle.gravity = -245.f;
+            particle.lifetime = rf(0.36f, 0.74f);
+            particle.size = rf(3.2f, 6.2f) * (0.80f + 0.30f * strength);
+        }
+        const float tone = rf(0.84f, 1.f);
+        particle.color = {base.r * tone, base.g * tone, base.b * tone,
+                          base.a * rf(0.72f, 1.f)};
+        platformParticles.push_back(particle);
+    }
+}
+
+void Game::Impl::updatePlatformParticles(float dt) {
+    for (std::size_t i = 0; i < platformParticles.size();) {
+        PlatformParticle& particle = platformParticles[i];
+        particle.age += dt;
+        if (particle.age >= particle.lifetime) {
+            platformParticles.erase(platformParticles.begin() +
+                                    static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        particle.x += particle.vx * dt;
+        particle.y += particle.vy * dt;
+        particle.vy += particle.gravity * dt;
+        particle.vx *= std::max(0.f, 1.f - dt * 1.7f);
+        ++i;
+    }
+}
+
+void Game::Impl::updateDoubleJumpThrust(float dt) {
+    for (std::size_t i = 0; i < doubleJumpParticles.size();) {
+        BoostParticle& particle = doubleJumpParticles[i];
+        particle.age += dt;
+        if (particle.age >= particle.lifetime) {
+            doubleJumpParticles.erase(doubleJumpParticles.begin() +
+                                      static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        particle.x += particle.vx * dt;
+        particle.y += particle.vy * dt;
+        particle.vy -= (particle.smoke ? 28.f : 115.f) * dt;
+        particle.vx *= std::max(0.f, 1.f - dt * (particle.smoke ? 0.7f : 1.3f));
+        if (particle.smoke) particle.size += 15.f * dt;
+        ++i;
+    }
+}
+
+void Game::Impl::triggerDoubleJumpThrust() {
+    doubleJumpThrustTimer = 0.34f;
+    constexpr std::size_t particleLimit = 90;
+    if (doubleJumpParticles.size() > particleLimit - 32)
+        doubleJumpParticles.erase(doubleJumpParticles.begin(),
+            doubleJumpParticles.begin() + static_cast<std::ptrdiff_t>(
+                doubleJumpParticles.size() - particleLimit + 32));
+    for (int i = 0; i < 32; ++i) {
+        const bool smoke = i >= 20;
+        const float side = (i % 2 == 0) ? -1.f : 1.f;
+        BoostParticle particle;
+        particle.x = pl.x + side * rf(3.f, 8.f);
+        particle.y = pl.y + rf(-2.f, 8.f);
+        particle.vx = side * rf(22.f, smoke ? 86.f : 48.f) + pl.vx * 0.14f;
+        particle.vy = smoke ? rf(-135.f, -45.f) : rf(-390.f, -180.f);
+        particle.age = 0.f;
+        particle.lifetime = smoke ? rf(0.38f, 0.68f) : rf(0.18f, 0.42f);
+        particle.size = smoke ? rf(4.f, 8.f) : rf(3.f, 6.f);
+        particle.smoke = smoke;
+        doubleJumpParticles.push_back(particle);
+    }
+}
+
 void Game::Impl::step(float dt) {
     audio.updateMusic();
     if (settingsMenuOpen) {
@@ -537,7 +661,9 @@ void Game::Impl::step(float dt) {
     }
     const bool hitStopActive = hitStopTimer > 0.f;
     updateScreenEffects(dt);
-    if (hitStopActive && !showPrologue) return;
+    // A briefing is a modal pause screen; hit-stop should not buffer an
+    // accept/jump edge and dismiss it later when gameplay resumes.
+    if (hitStopActive && !showPrologue && !missionBriefingActive) return;
     if (volumeDownEdge || volumeUpEdge)
         audio.setVolume(audio.volume() + (volumeUpEdge ? 0.1f : 0.f) - (volumeDownEdge ? 0.1f : 0.f));
     if (showPrologue) {
@@ -551,6 +677,89 @@ void Game::Impl::step(float dt) {
                 titleTimer = 9.f;
             }
         }
+        clearEdges();
+        return;
+    }
+    if (missionBriefingActive) {
+        missionBriefingTime += dt;
+        const int characterDirection = rawKeyPressed[GLFW_KEY_LEFT] || rawKeyPressed[GLFW_KEY_A]
+            ? -1 : rawKeyPressed[GLFW_KEY_RIGHT] || rawKeyPressed[GLFW_KEY_D] ? 1 : 0;
+        if (characterDirection != 0) {
+            const float healthRatio = health / std::max(1.f, maxPlayerHealth());
+            selectedCharacter = PlayerRoster::cycle(selectedCharacter, characterDirection);
+            health = healthRatio * maxPlayerHealth();
+            maxAirJumps = (level >= 5 ? 1 : 0) +
+                          PlayerRoster::get(selectedCharacter).bonusAirJumps;
+            airJumps = maxAirJumps;
+            audio.play(SoundEffect::CharacterSelect);
+        }
+        if (enterEdge || jumpEdge) missionBriefingActive = false;
+        clearEdges();
+        return;
+    }
+    if (missionJournalOpen) {
+        if (journalEdge || enterEdge || escapeEdge) missionJournalOpen = false;
+        clearEdges();
+        return;
+    }
+    if (mythicEndingChoiceOpen) {
+        if (rawKeyPressed[GLFW_KEY_LEFT] || rawKeyPressed[GLFW_KEY_A])
+            mythicEndingChoice = static_cast<unsigned char>((mythicEndingChoice + 2) % 3);
+        if (rawKeyPressed[GLFW_KEY_RIGHT] || rawKeyPressed[GLFW_KEY_D])
+            mythicEndingChoice = static_cast<unsigned char>((mythicEndingChoice + 1) % 3);
+        if (mythicEndingChoice == static_cast<unsigned char>(MythicEnding::Choice::ReturnOne)) {
+            const int direction = rawKeyPressed[GLFW_KEY_UP] || rawKeyPressed[GLFW_KEY_W]
+                ? -1 : rawKeyPressed[GLFW_KEY_DOWN] || rawKeyPressed[GLFW_KEY_S] ? 1 : 0;
+            if (direction != 0) {
+                int firstAvailable = -1;
+                int selected = -1;
+                for (int offset = 1; offset <= 10; ++offset) {
+                    const int candidate = (static_cast<int>(mythicEndingMemory) +
+                                           direction * offset + 20) % 10;
+                    if (firstAvailable < 0) firstAvailable = candidate;
+                    if (mythicRelicsByRealm[static_cast<std::size_t>(candidate)]) {
+                        selected = candidate;
+                        break;
+                    }
+                }
+                mythicEndingMemory = static_cast<unsigned char>(
+                    selected >= 0 ? selected : firstAvailable);
+            }
+        }
+        if (enterEdge || jumpEdge) {
+            const auto choice = static_cast<MythicEnding::Choice>(mythicEndingChoice);
+            const MythicEnding::Outcome& outcome = MythicEnding::outcome(choice);
+            rivalMessageSpeaker = MythicEnding::witnessName(outcome.witness).data();
+            rivalMessage = outcome.immediateLine.data();
+            rivalMessageTimer = 5.f;
+            if (choice == MythicEnding::Choice::CarryAll) {
+                lives = std::min(99, lives + 1);
+                ghostLifeTimer = std::max(ghostLifeTimer, GHOST_LIFE_DURATION);
+            } else if (choice == MythicEnding::Choice::ReturnOne) {
+                const std::size_t returned = mythicEndingMemory;
+                if (mythicRelicsByRealm[returned]) {
+                    mythicRelicsByRealm[returned] = false;
+                    mythicRelicsRecovered = std::max(0, mythicRelicsRecovered - 1);
+                }
+                health = std::min(maxPlayerHealth(), health + 35.f);
+                rivalMessage = MythicEnding::callback(static_cast<int>(returned + 1), choice).data();
+            } else {
+                mythicRelicsByRealm.fill(false);
+                mythicRelicsRecovered = 0;
+                ghostLifeTimer = 0.f;
+                shieldTimer = std::max(shieldTimer, 8.f);
+                mythicBond.trust = 0;
+                mythicBond.memories = 0;
+                mythicBond.shadeFreed = false;
+            }
+            mythicEndingResolved = true;
+            mythicEndingChoiceOpen = false;
+        }
+        clearEdges();
+        return;
+    }
+    if (journalEdge && !arrived && !over) {
+        missionJournalOpen = true;
         clearEdges();
         return;
     }
@@ -576,6 +785,10 @@ void Game::Impl::step(float dt) {
         return;
     }
     time += dt;
+    MythicScene::advance(mythicSceneCooldowns, dt);
+    activeMythicVisualTimer = std::max(0.f, activeMythicVisualTimer - dt);
+    if (activeMythicVisualTimer <= 0.f)
+        activeMythicVisual = MythicScene::VisualCue::None;
     if (!arrived) levelElapsedTime += dt;
     if (slowTimeEdge && slowTimeCharges > 0 && !arrived && !over) {
         --slowTimeCharges;
@@ -592,23 +805,53 @@ void Game::Impl::step(float dt) {
     openingMessageTimer = std::max(0.f, openingMessageTimer - dt);
     exitMessageTimer = std::max(0.f, exitMessageTimer - dt);
     rivalMessageTimer = std::max(0.f, rivalMessageTimer - dt);
+    fireCooldown = std::max(0.f, fireCooldown - dt);
     damageSoundTimer = std::max(0.f, damageSoundTimer - dt);
     levelFlash = std::max(0.f, levelFlash - dt);
     landingSquashTimer = std::max(0.f, landingSquashTimer - dt);
     jumpStretchTimer = std::max(0.f, jumpStretchTimer - dt);
     playerHurtTimer = std::max(0.f, playerHurtTimer - dt);
+    doubleJumpThrustTimer = std::max(0.f, doubleJumpThrustTimer - dt);
     respawnEffectTimer = std::max(0.f, respawnEffectTimer - dt);
     checkpointPulseTimer = std::max(0.f, checkpointPulseTimer - dt);
     checkpointNotifyTimer = std::max(0.f, checkpointNotifyTimer - dt);
     chestNotifyTimer = std::max(0.f, chestNotifyTimer - dt);
+    if (killComboTimer > 0.f) {
+        killComboTimer = std::max(0.f, killComboTimer - dt);
+        if (killComboTimer <= 0.f) killCombo = 0;
+    }
+    killComboPulse = std::max(0.f, killComboPulse - dt * 4.f);
+    overdriveTimer = std::max(0.f, overdriveTimer - dt);
+    overdriveNotifyTimer = std::max(0.f, overdriveNotifyTimer - dt);
+    overdrivePulse = std::max(0.f, overdrivePulse - dt * 2.4f);
+    for (KillComboPopup& popup : killComboPopups) popup.age += dt;
+    killComboPopups.erase(
+        std::remove_if(killComboPopups.begin(), killComboPopups.end(),
+                       [](const KillComboPopup& popup) {
+                           return popup.age >= popup.duration;
+                       }),
+        killComboPopups.end());
     updateBloodParticles(dt);
     updateFoliageParticles(dt);
+    updateDoubleJumpThrust(dt);
+    updatePlatformParticles(dt);
     if (over) {
         if (enterEdge) newGame();
         clearEdges();
         return;
     }
     if (arrived) {
+        if (level >= 10 && !mythicEndingResolved) {
+            arrivedTimer = 0.f;
+            if (enterEdge || jumpEdge) mythicEndingChoiceOpen = true;
+            clearEdges();
+            return;
+        }
+        if (level >= 10 && mythicEndingResolved) {
+            if (enterEdge || jumpEdge) newGame(1);
+            clearEdges();
+            return;
+        }
         arrivedTimer = std::max(0.f, arrivedTimer - dt);
         if (enterEdge || jumpEdge || arrivedTimer <= 0.f) loadLevel(level + 1);
         clearEdges();
@@ -617,6 +860,7 @@ void Game::Impl::step(float dt) {
     updatePursuitZone(dt);
     updatePowerupTimers(dt);
     updatePlatforms(worldDt);
+    updatePlatformActions(worldDt);
     updatePulledPlatform(worldDt);
     updateHazards(worldDt);
     bool wasInTransit = carRiding || rocketRiding || netActive || catapultActive;
@@ -640,27 +884,50 @@ void Game::Impl::step(float dt) {
             if (rEdge && !arrived && jumping && !pl.grounded &&
                 saberSlashCooldown <= 0.f)
                 performSaberSlash();
+            enemyShoveContact = false;
             collidePlayerJumpers(dt);
             jumpers.erase(std::remove_if(jumpers.begin(), jumpers.end(),
                                          [](const Jumper& j) { return j.dead && j.playerKilled; }), jumpers.end());
             collidePatrolEnemies(dt);
+            if (!enemyShoveContact) enemyShoveLatched = false;
             collideHazards(dt);
             updateCoins();
             if (pl.grounded && pl.ground == 1) {
                 if (levelObjectivesMet()) {
                     arrived = true; arrivedTimer = 12.f; bonus += 100 * level; invuln = 99.f;
                     captureLevelResults();
+                    rivalMessage = MythicDialogue::choose(
+                        level, MythicDialogue::Speaker::WAYFARER,
+                        MythicDialogue::Event::GATE,
+                        static_cast<unsigned>(level + mythicRelicsRecovered)).data();
+                    rivalMessageSpeaker = "THE GOD OF THE WAY";
+                    rivalMessageTimer = 3.2f;
+                    dispatchMythicScene(MythicScene::EventKind::ExitActivated);
+                    recordMythicContractBeat(2);
+                    recordMythicContractBeat(3);
                     audio.play(SoundEffect::LevelComplete);
                 } else if (!exitBlocked) {
                     exitBlocked = true;
                     exitMessageTimer = 3.f;
+                    rivalMessage = MythicDialogue::choose(
+                        level, MythicDialogue::Speaker::WARDEN,
+                        MythicDialogue::Event::GATE,
+                        static_cast<unsigned>(levelKills + currentLevelPoints())).data();
+                    rivalMessageSpeaker = "THE GATE";
+                    rivalMessageTimer = 3.2f;
+                    dispatchMythicScene(MythicScene::EventKind::ExitInspected);
                 }
             } else {
                 exitBlocked = false;
             }
         }
     }
+    if (!over && !arrived) {
+        updateAetherMotes(dt);
+        updateFlow(dt);
+    }
     updateGhost(dt);
+    evaluateMythicVow();
     score = bonus;
     if (invuln > 0 && !arrived) invuln -= dt;
     // camera follows the player only
@@ -670,6 +937,221 @@ void Game::Impl::step(float dt) {
     camX += (tx - camX) * k;
     camY += (ty - camY) * k;
     clearEdges();
+}
+
+void Game::Impl::dispatchMythicScene(MythicScene::EventKind event, bool firstVisit) {
+    bool combat = false;
+    for (const Jumper& enemy : jumpers) {
+        if (enemy.dead) continue;
+        const float dx = enemy.a.x - pl.x;
+        const float dy = enemy.a.y - pl.y;
+        if (dx * dx + dy * dy < 360.f * 360.f) {
+            combat = true;
+            break;
+        }
+    }
+    const auto byteCount = [](int value) {
+        return static_cast<unsigned char>(std::clamp(value, 0, 255));
+    };
+    MythicScene::EventFacts facts{};
+    facts.kind = event;
+    facts.level = level;
+    facts.objectiveCount = byteCount(levelKills + currentLevelPoints() / 100);
+    facts.objectiveRequired = byteCount(requiredKillCount() + requiredPointCount() / 100);
+    facts.rescuedCount = byteCount(mythicShadesFreed[static_cast<std::size_t>(
+        std::clamp(level - 1, 0, 9))] ? 1 : 0);
+    facts.firstVisit = firstVisit;
+    facts.inCombat = combat;
+    facts.playerCanHear = !showPrologue && !missionJournalOpen;
+    const MythicScene::Decision decision = MythicScene::evaluate(facts);
+    if (!MythicScene::canPlay(mythicSceneCooldowns, decision)) return;
+    const MythicScene::Cue& cue = *decision.selected;
+    const bool alternate = ((level + levelKills + mythicRelicsRecovered) & 1) != 0;
+    rivalMessage = MythicScene::dialogue(level, cue.trigger, alternate).data();
+    rivalMessageSpeaker = MythicScene::speakerName(cue.speaker).data();
+    rivalMessageTimer = cue.priority >= 5 ? 4.0f : 3.2f;
+    activeMythicVisual = cue.visual;
+    activeMythicVisualTimer = 1.25f;
+    MythicScene::commit(mythicSceneCooldowns, decision);
+}
+
+void Game::Impl::recordMythicBondEvent(MythicMemoryBond::Event event) {
+    mythicBondLastEvent = event;
+    MythicMemoryBond::record(mythicBond, event);
+    const MythicMemoryBond::Reaction& reaction =
+        MythicMemoryBond::reaction(level, mythicBond, event);
+    rivalMessage = reaction.line.data();
+    rivalMessageSpeaker = "THE SHADE";
+    rivalMessageTimer = 3.6f;
+}
+
+void Game::Impl::evaluateMythicVow() {
+    const std::size_t realm = static_cast<std::size_t>(std::clamp(level - 1, 0, 9));
+    if (mythicVowsCompleted[realm]) return;
+    const MythicQuestArchive::Vow& vow = MythicQuestArchive::realms[realm].vows[0];
+    bool proof = false;
+    switch (vow.trigger) {
+    case MythicQuestArchive::Trigger::FreePrisoner:
+    case MythicQuestArchive::Trigger::ChooseMercy:
+        proof = prisonerFreed;
+        break;
+    case MythicQuestArchive::Trigger::CollectShard:
+        proof = realmRelicFound;
+        break;
+    case MythicQuestArchive::Trigger::ReachCheckpoint:
+        proof = checkpointPlatform >= 0;
+        break;
+    case MythicQuestArchive::Trigger::DefeatWraith:
+    case MythicQuestArchive::Trigger::ChooseDefiance:
+    case MythicQuestArchive::Trigger::WaitForTelegraph:
+    case MythicQuestArchive::Trigger::BreakLineOfSight:
+        proof = rivalDefeatedThisLevel;
+        break;
+    case MythicQuestArchive::Trigger::NoLifeLost:
+        proof = arrived && lives == levelLivesStart;
+        break;
+    case MythicQuestArchive::Trigger::AvoidDamage:
+    case MythicQuestArchive::Trigger::FollowSafeRoute:
+    case MythicQuestArchive::Trigger::AvoidHazard:
+        proof = arrived && levelDamageTaken <= 0.f;
+        break;
+    case MythicQuestArchive::Trigger::UseSpring:
+        proof = mythicUsedSpringThisLevel;
+        break;
+    case MythicQuestArchive::Trigger::CrossMovingPlatforms:
+        proof = mythicCrossedMovingPlatformThisLevel;
+        break;
+    case MythicQuestArchive::Trigger::RecoverChest:
+        proof = mythicRecoveredChestThisLevel;
+        break;
+    case MythicQuestArchive::Trigger::LandOnMarkedStone:
+    case MythicQuestArchive::Trigger::TouchLandmark:
+        proof = mythicTouchedLandmarkThisLevel;
+        break;
+    case MythicQuestArchive::Trigger::ChangeElevation:
+        proof = mythicChangedElevationThisLevel;
+        break;
+    case MythicQuestArchive::Trigger::PreserveGem:
+        proof = arrived && totalGems >= levelGemsStart;
+        break;
+    case MythicQuestArchive::Trigger::UsePortal:
+        proof = mythicUsedPortalThisLevel;
+        break;
+    case MythicQuestArchive::Trigger::CompleteInTime:
+        proof = arrived && levelElapsedTime <= 90.f + level * 8.f;
+        break;
+    case MythicQuestArchive::Trigger::ReturnToGate:
+        proof = arrived;
+        break;
+    case MythicQuestArchive::Trigger::CollectAllMemories:
+        proof = arrived && mythicRelicsRecovered >= 10;
+        break;
+    case MythicQuestArchive::Trigger::Count:
+        break;
+    }
+    if (!proof) return;
+
+    mythicVowsCompleted[realm] = true;
+    const unsigned rewardValue = vow.value;
+    switch (vow.reward) {
+    case MythicQuestArchive::Reward::GhostWard:
+        ghostLifeTimer = std::max(ghostLifeTimer, GHOST_LIFE_DURATION);
+        break;
+    case MythicQuestArchive::Reward::BonusPoints:
+        bonus += static_cast<int>(rewardValue ? rewardValue : 250);
+        break;
+    case MythicQuestArchive::Reward::ExtraLife:
+        lives = std::min(99, lives + 1);
+        break;
+    case MythicQuestArchive::Reward::Health:
+        health = std::min(maxPlayerHealth(), health + (rewardValue ? rewardValue : 25));
+        break;
+    case MythicQuestArchive::Reward::Shield:
+        shieldTimer = std::max(shieldTimer, rewardValue ? static_cast<float>(rewardValue) : 4.f);
+        break;
+    case MythicQuestArchive::Reward::SafeBridge:
+        bridgeCharges = std::min(FEATURE_CHARGES_PER_LEVEL + 2, bridgeCharges + 1);
+        break;
+    case MythicQuestArchive::Reward::HazardRelief:
+        pursuitZone.warningTimer = std::max(pursuitZone.warningTimer,
+                                            rewardValue ? static_cast<float>(rewardValue) : 3.f);
+        break;
+    case MythicQuestArchive::Reward::HiddenCache:
+        totalCoins += rewardValue ? rewardValue : 8;
+        bonus += 180;
+        break;
+    case MythicQuestArchive::Reward::RouteHint:
+        bonus += 100;
+        break;
+    case MythicQuestArchive::Reward::WraithRetreat:
+        shieldTimer = std::max(shieldTimer, 4.f);
+        bonus += 250;
+        break;
+    case MythicQuestArchive::Reward::MemoryEntry:
+        mythicVowMemories[realm] = true;
+        bonus += 180;
+        break;
+    case MythicQuestArchive::Reward::AlternateEnding:
+        mythicAlternateEndingUnlocked = true;
+        bonus += 300;
+        break;
+    case MythicQuestArchive::Reward::Count:
+        break;
+    }
+    rivalMessage = vow.consequence.data();
+    rivalMessageSpeaker = vow.witness.data();
+    rivalMessageTimer = 4.f;
+}
+
+void Game::Impl::recordMythicContractBeat(unsigned char stage) {
+    const std::size_t realm = static_cast<std::size_t>(std::clamp(level - 1, 0, 9));
+    if (mythicContractsCompleted[realm]) return;
+    const MythicQuestArchive::PlayableContract& contract =
+        MythicQuestArchive::contract(level);
+    const unsigned char nextStage = static_cast<unsigned char>(
+        std::min<std::size_t>(stage, contract.steps.size()));
+    if (nextStage <= mythicContractStages[realm]) return;
+    mythicContractStages[realm] = nextStage;
+    rivalMessage = contract.steps[static_cast<std::size_t>(nextStage - 1)].worldReaction.data();
+    rivalMessageSpeaker = contract.realm.data();
+    rivalMessageTimer = 3.4f;
+    if (nextStage < contract.steps.size()) return;
+    mythicContractsCompleted[realm] = true;
+    switch (contract.reward) {
+    case MythicQuestArchive::Reward::ExtraLife:
+        lives = std::min(99, lives + 1);
+        break;
+    case MythicQuestArchive::Reward::Health:
+        health = std::min(maxPlayerHealth(), health + 35.f);
+        break;
+    case MythicQuestArchive::Reward::Shield:
+    case MythicQuestArchive::Reward::GhostWard:
+        shieldTimer = std::max(shieldTimer, 6.f);
+        break;
+    case MythicQuestArchive::Reward::SafeBridge:
+        bridgeCharges = std::min(FEATURE_CHARGES_PER_LEVEL + 2, bridgeCharges + 1);
+        break;
+    case MythicQuestArchive::Reward::HazardRelief:
+        pursuitZone.warningTimer = std::max(pursuitZone.warningTimer, 4.f);
+        break;
+    case MythicQuestArchive::Reward::HiddenCache:
+        totalCoins += 10;
+        totalGems += 1;
+        bonus += 250;
+        break;
+    case MythicQuestArchive::Reward::BonusPoints:
+    case MythicQuestArchive::Reward::MemoryEntry:
+    case MythicQuestArchive::Reward::RouteHint:
+    case MythicQuestArchive::Reward::WraithRetreat:
+    case MythicQuestArchive::Reward::AlternateEnding:
+        bonus += 300;
+        break;
+    case MythicQuestArchive::Reward::Count:
+        break;
+    }
+    rivalMessage = contract.witnessReaction.data();
+    rivalMessageSpeaker = "THE REALM REMEMBERS";
+    rivalMessageTimer = 4.f;
 }
 
 Color Game::Impl::clearColor() const { return {0.05f, 0.05f, 0.1f, 1}; }
@@ -685,13 +1167,15 @@ void Game::Impl::updateTitle() {
         std::snprintf(buf, sizeof buf, "VkJumper | GAME OVER - Score %d (reached level %d) | press ENTER to retry", score, level);
     else if (platformSelectMode)
         std::snprintf(buf, sizeof buf, "VkJumper | PAUSED - Click a platform to randomize its type | T or Esc to cancel");
+    else if (missionJournalOpen)
+        std::snprintf(buf, sizeof buf, "VkJumper | MYTHIC JOURNAL - J, Enter, or Esc to return");
     else if (arrived)
         std::snprintf(buf, sizeof buf, "VkJumper | DESTINATION REACHED! Level %d complete | Score %d", level, score);
     else
         std::snprintf(buf, sizeof buf, "VkJumper | Level %d | Lives %d | Score %d | Journey %d%% | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s",
                       level, lives, score, (int)prog, titleTimer > 0 ? featureText(level) : "Meet both goals, then reach the flag",
                       carCharges > 0 ? "Press C for space car" : "Space car depleted",
-                      fireCharges > 0 ? "Press F to fire" : "Fire shots depleted",
+                      fireCooldown > 0.f ? "F FIRE: cooldown" : "F FIRE: unlimited",
                       flamethrowerActive ? "Flamethrower active" :
                       flamethrowerCharges > 0 ? "Press X for flamethrower" : "Flamethrower depleted",
                       netEnemyHeld ? "Press G to throw the enemy" :
@@ -705,7 +1189,7 @@ void Game::Impl::updateTitle() {
     glfwSetWindowTitle(win, buf);
 }
 
-void Game::Impl::clearEdges() { jumpEdge = downEdge = rEdge = enterEdge = carEdge = fireEdge = flamethrowerEdge = netEdge = catapultEdge = platformPullEdge = bridgeEdge = rocketEdge = transformEdge = slowTimeEdge = selectionClickEdge = escapeEdge = volumeDownEdge = volumeUpEdge = false; levelCheatEdge = 0; }
+void Game::Impl::clearEdges() { jumpEdge = downEdge = rEdge = enterEdge = carEdge = fireEdge = flamethrowerEdge = netEdge = catapultEdge = platformPullEdge = bridgeEdge = rocketEdge = transformEdge = slowTimeEdge = selectionClickEdge = escapeEdge = volumeDownEdge = volumeUpEdge = journalEdge = false; levelCheatEdge = 0; }
 
 float Game::Impl::rf(float a, float b) { return a + (b - a) * (rng() / 4294967296.0f); }
 
@@ -713,7 +1197,14 @@ float Game::Impl::SY(float wy) const { return H - (wy - camY); }
 
 float Game::Impl::riseSpeed() const { return std::min(105.f, 28.f + 6.f * level); }
 
-float Game::Impl::incomingDamageScale() const { return 1.f + 0.025f * std::clamp(level - 1, 0, 12); }
+float Game::Impl::incomingDamageScale() const {
+    return PlayerRoster::get(selectedCharacter).damageScale *
+           (1.f + 0.025f * std::clamp(level - 1, 0, 12));
+}
+
+float Game::Impl::maxPlayerHealth() const {
+    return PlayerRoster::get(selectedCharacter).maxHealth;
+}
 
 const char* Game::Impl::featureText(int lv) {
     switch (lv) {
@@ -890,6 +1381,31 @@ void Game::Impl::loadUserOptions() {
                     worldArtStyle = loadedStyle;
                 continue;
             }
+            int recordIndex = -1, loadedValue = 0;
+            if (std::sscanf(line.c_str(), "best.score.%d=%d",
+                            &recordIndex, &loadedValue) == 2 &&
+                recordIndex >= 0 && recordIndex < 100 && loadedValue >= 0) {
+                const std::size_t record = static_cast<std::size_t>(recordIndex);
+                if (record >= bestLevelScores.size()) {
+                    bestLevelScores.resize(record + 1);
+                    bestLevelTimes.resize(record + 1);
+                }
+                bestLevelScores[record] = std::max(bestLevelScores[record], loadedValue);
+                continue;
+            }
+            if (std::sscanf(line.c_str(), "best.time.%d=%d",
+                            &recordIndex, &loadedValue) == 2 &&
+                recordIndex >= 0 && recordIndex < 100 && loadedValue > 0) {
+                const std::size_t record = static_cast<std::size_t>(recordIndex);
+                if (record >= bestLevelScores.size()) {
+                    bestLevelScores.resize(record + 1);
+                    bestLevelTimes.resize(record + 1);
+                }
+                const float loadedTime = static_cast<float>(loadedValue) / 1000.f;
+                if (bestLevelTimes[record] <= 0.f || loadedTime < bestLevelTimes[record])
+                    bestLevelTimes[record] = loadedTime;
+                continue;
+            }
             int action = -1, key = GLFW_KEY_UNKNOWN;
             if (std::sscanf(line.c_str(), "key.%d=%d", &action, &key) != 2 ||
                 action < 0 || action >= static_cast<int>(KEY_ACTION_COUNT) ||
@@ -911,6 +1427,14 @@ void Game::Impl::saveUserOptions() const {
         }
         file << "language=" << (languageTurkish ? "tr" : "en") << '\n';
         file << "world_theme=" << worldArtStyle << '\n';
+        for (std::size_t i = 0; i < bestLevelScores.size(); ++i) {
+            if (bestLevelScores[i] > 0)
+                file << "best.score." << i << '=' << bestLevelScores[i] << '\n';
+            if (i < bestLevelTimes.size() && bestLevelTimes[i] > 0.f)
+                file << "best.time." << i << '='
+                     << static_cast<long long>(std::llround(bestLevelTimes[i] * 1000.f))
+                     << '\n';
+        }
         for (std::size_t i = 0; i < keyBindings.size(); ++i)
             file << "key." << i << '=' << keyBindings[i] << '\n';
         if (!file)

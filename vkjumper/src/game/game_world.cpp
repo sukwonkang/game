@@ -2,18 +2,48 @@
 
 void Game::Impl::newGame(int startingLevel) {
     level = 1; lives = 3; bonus = 0; score = 0; totalCoins = 0; totalGems = 0; over = false;
+    selectedCharacter = PlayerRoster::Id::Wayfarer;
+    mythicRelicsRecovered = 0;
+    mythicRelicsByRealm.fill(false);
+    mythicShadesFreed.fill(false);
+    mythicWraithsDefeated.fill(false);
+    mythicContractStages.fill(0);
+    mythicContractsCompleted.fill(false);
+    mythicVowsCompleted.fill(false);
+    mythicVowMemories.fill(false);
+    mythicAlternateEndingUnlocked = false;
+    mythicBond = MythicMemoryBond::Bond{};
+    missionJournalOpen = false;
+    mythicEndingChoiceOpen = false;
+    mythicEndingResolved = false;
+    mythicEndingChoice = 0;
+    mythicEndingMemory = 9;
+    resultNewBest = false;
+    resultNewBestScore = false;
+    resultNewBestTime = false;
+    flow = flowSurgeTimer = flowPulse = 0.f;
+    overdriveTimer = overdriveNotifyTimer = overdrivePulse = 0.f;
+    overdrivesTriggered = 0;
+    enemyShoveLatched = enemyShoveContact = false;
     impactShockwaves.clear();
+    platformParticles.clear();
     grassCuts.clear();
     foliageParticles.clear();
+    doubleJumpParticles.clear();
+    aetherMotes.clear();
+    doubleJumpThrustTimer = 0.f;
+    airRollTimer = 0.f;
+    tornadoSpin = 0.f;
     shakeX = shakeY = shakeVelocityX = shakeVelocityY = 0.f;
     zoomPunch = zoomVelocity = cameraRoll = cameraRollVelocity = 0.f;
     hitStopTimer = lightningTimer = lightningStrength = 0.f;
     rivalAirHabit = 0.25f; rivalEncounters = 0; rivalMessageTimer = 0;
     rivalSpawnTryTimer = 0; rivalSpawnedThisLevel = false; rivalMessage = "";
+    rivalMessageSpeaker = "THE PURSUER";
     carRiding = false; carPlatformIndex = -1;
     rocketRiding = false; rocketPlatformIndex = -1;
     ghostLifeTimer = 0;
-    fireActive = false; flameShots.clear();
+    fireActive = false; flameShots.clear(); playerFireShots.clear(); fireCooldown = 0.f;
     flamethrowerActive = false;
     netActive = false; netEnemyHeld = false; netTargetPlatform = -1;
     netCastTimer = netSlowTimer = 0.f;
@@ -21,6 +51,9 @@ void Game::Impl::newGame(int startingLevel) {
     platformPullActive = false; platformPullTarget = -1;
     platformSelectMode = false;
     bloodParticles.clear();
+    killCombo = 0;
+    killComboTimer = killComboPulse = 0.f;
+    killComboPopups.clear();
     loadLevel(std::clamp(startingLevel, 1, 10));
 }
 
@@ -56,17 +89,30 @@ void Game::Impl::captureLevelResults() {
         bestLevelScores.resize(record + 1);
         bestLevelTimes.resize(record + 1);
     }
-    resultNewBest = bestLevelScores[record] == 0 ||
-                    resultPoints > bestLevelScores[record] ||
-                    bestLevelTimes[record] <= 0.f ||
-                    resultTime < bestLevelTimes[record];
+    resultNewBestScore = bestLevelScores[record] == 0 ||
+                         resultPoints > bestLevelScores[record];
+    resultNewBestTime = bestLevelTimes[record] <= 0.f ||
+                        resultTime < bestLevelTimes[record];
+    resultNewBest = resultNewBestScore || resultNewBestTime;
     bestLevelScores[record] = std::max(bestLevelScores[record], resultPoints);
     if (bestLevelTimes[record] <= 0.f || resultTime < bestLevelTimes[record])
         bestLevelTimes[record] = resultTime;
+    saveUserOptions();
 }
 
 void Game::Impl::loadLevel(int lv) {
     level = lv;
+    levelLivesStart = lives;
+    missionBriefingActive = true;
+    missionBriefingTime = 0.f;
+    realmRelicFound = false;
+    mythicUsedSpringThisLevel = false;
+    mythicRecoveredChestThisLevel = false;
+    mythicUsedPortalThisLevel = false;
+    mythicTouchedLandmarkThisLevel = false;
+    mythicCrossedMovingPlatformThisLevel = false;
+    mythicChangedElevationThisLevel = false;
+    rivalDefeatedThisLevel = false;
     pursuitZone = PursuitZone{};
     levelKills = 0;
     levelScoreStart = bonus;
@@ -74,10 +120,16 @@ void Game::Impl::loadLevel(int lv) {
     levelGemsStart = totalGems;
     levelDamageTaken = 0.f;
     resultNewBest = false;
+    resultNewBestScore = false;
+    resultNewBestTime = false;
+    flow = flowSurgeTimer = flowPulse = 0.f;
+    overdriveTimer = overdriveNotifyTimer = overdrivePulse = 0.f;
+    overdrivesTriggered = 0;
+    enemyShoveLatched = enemyShoveContact = false;
     exitBlocked = false;
     exitMessageTimer = 0.f;
     slowTimeTimer = 0.f;
-    carCharges = rocketCharges = fireCharges = flamethrowerCharges =
+    carCharges = rocketCharges = flamethrowerCharges =
         netCharges = catapultCharges = platformPullCharges = bridgeCharges =
         platformTypeCharges = slowTimeCharges = FEATURE_CHARGES_PER_LEVEL;
     worldTime = 0.f;
@@ -86,15 +138,27 @@ void Game::Impl::loadLevel(int lv) {
     blastEffects.clear();
     fallingSpawnTimer = 2.2f;
     audio.startMusic(level);
-    arrived = false; invuln = 0; health = MAX_PLAYER_HEALTH; damageSoundTimer = 0;
+    arrived = false; invuln = 0; health = maxPlayerHealth(); damageSoundTimer = 0;
     landingSquashTimer = jumpStretchTimer = playerHurtTimer = 0.f;
+    airRollTimer = 0.f;
+    tornadoSpin = 0.f;
     respawnEffectTimer = checkpointPulseTimer = checkpointNotifyTimer = 0.f;
+    platformParticles.clear();
+    doubleJumpParticles.clear();
+    doubleJumpThrustTimer = 0.f;
+    airRollTimer = 0.f;
+    tornadoSpin = 0.f;
     chestNotifyTimer = 0.f;
+    killCombo = 0;
+    killComboTimer = killComboPulse = 0.f;
+    killComboPopups.clear();
+    aetherMotes.clear();
     rivalSpawnedThisLevel = false; rivalSpawnTryTimer = 0; rivalMessageTimer = 0;
+    rivalMessageSpeaker = "THE PURSUER";
     scroll = 0; titleTimer = 9.f; levelFlash = 1.f;
     carRiding = false; carPlatformIndex = -1;
     rocketRiding = false; rocketPlatformIndex = -1;
-    fireActive = false; flameShots.clear();
+    fireActive = false; flameShots.clear(); playerFireShots.clear(); fireCooldown = 0.f;
     flamethrowerActive = false;
     saberSlashTimer = saberSlashCooldown = 0.f;
     netActive = false; netEnemyHeld = false; netTargetPlatform = -1;
@@ -104,7 +168,8 @@ void Game::Impl::loadLevel(int lv) {
     checkpointPlatform = -1;
     shieldTimer = speedTimer = jumpTimer = parachuteTimer = slowTimer = 0;
     freezeTimer = poisonTimer = poisonTickTimer = 0;
-    maxAirJumps = (lv >= 5) ? 1 : 0;
+    maxAirJumps = (lv >= 5 ? 1 : 0) +
+                  PlayerRoster::get(selectedCharacter).bonusAirJumps;
     const float targetWorldWidth = lv == 1 ? 5000.f : std::min(16000.f, 5000.f + 1400.f * lv);
     nSeg = (int)((targetWorldWidth - 2 * ISLAND_W) / SEG_W);
     worldW = 2 * ISLAND_W + nSeg * SEG_W;
@@ -161,6 +226,8 @@ void Game::Impl::loadLevel(int lv) {
     float prisonColumnX = ISLAND_W + prisonSeg * SEG_W;
     prison.x = prison.baseX = prisonColumnX + (SEG_W - prison.w) * 0.5f;
     prisonGuardAlive = ENABLE_AIS; prisonerFreed = false;
+    ensureTeleportPair();
+    ensureIntroPlatformActions();
     spawnPatrolEnemies();
     hazards.clear();
     if (level >= 3) {
@@ -254,6 +321,7 @@ void Game::Impl::loadLevel(int lv) {
     }
     camX = std::clamp(pl.x - W * 0.42f, 0.f, worldW - W);
     camY = std::clamp(pl.y - 330.f, 0.f, WH - H);
+    dispatchMythicScene(MythicScene::EventKind::LevelEntered, true);
 }
 
 void Game::Impl::spawnPlatform(Platform& p, float y, int sg, int row) {
@@ -268,7 +336,6 @@ void Game::Impl::spawnPlatform(Platform& p, float y, int sg, int row) {
     std::vector<PType> avail;
     if (level >= 2 || (level == 1 && sg > 0)) avail.push_back(P_BROKEN);
     if (level >= 2 || (level == 1 && sg > 0)) avail.push_back(P_SPRING);
-    if (level >= 4) avail.push_back(P_TELEPORT);
     if (level >= 5) avail.push_back(P_ICE);
     if (level >= 6) avail.push_back(P_CONVEYOR);
     if (level >= 7) avail.push_back(P_BLINK);
@@ -291,15 +358,6 @@ void Game::Impl::spawnPlatform(Platform& p, float y, int sg, int row) {
         if (patternRow == 3) t = P_BROKEN;
         else if (patternRow == 10) t = P_SPRING;
         else if (patternRow == 17) t = P_MOVING;
-    }
-    if (level >= 4 && t != P_TELEPORT) {  // teleports like company
-        int tele = 0;
-        for (int s2 = std::max(0, sg - 3); s2 <= std::min(nSeg - 1, sg + 3); s2++)
-            for (int k = 0; k < PER; k++) {
-                size_t id = 2 + (size_t)s2 * PER + k;
-                if (id < plats.size() && plats[id].t == P_TELEPORT && &plats[id] != &p) tele++;
-            }
-        if (tele < 2 && rf(0, 1) < 0.08f) t = P_TELEPORT;
     }
     if (level >= 2 && sg > 0 && sg % 3 == 2 && row == PER / 2) t = P_CHECKPOINT;
     p.t = t;
@@ -356,11 +414,175 @@ void Game::Impl::spawnPlatform(Platform& p, float y, int sg, int row) {
             p.chestReward = ChestRewardType::EXTRA_LIFE;
         }
     }
+    maybeAssignPlatformAction(p);
+}
+
+void Game::Impl::maybeAssignPlatformAction(Platform& p) {
+    if (p.t != P_NORMAL || p.fixed || p.seg < 0 || p.setpieceSlot > 0)
+        return;
+    // Machinery needs an uncluttered slab. Keeping it off collectible and
+    // house platforms means the action never hides a reward or a door.
+    if (p.hasBuilding || p.hasChest || p.coin || p.gem ||
+        p.power != POWER_NONE || p.w < 112.f)
+        return;
+
+    const float seed = hash01(p.baseX * 0.021f + p.w * 0.014f +
+                              static_cast<float>(p.seg + 2) * 9.13f +
+                              p.y * 0.017f + static_cast<float>(level) * 0.73f);
+    if (seed > 0.36f) return;
+
+    int sameColumn = 0;
+    for (const Platform& other : plats) {
+        if (&other == &p || other.seg != p.seg) continue;
+        if (other.action != PlatformAction::NONE) ++sameColumn;
+    }
+    // Four set pieces per column is plenty; the rest of the column remains a
+    // clean platforming route instead of a wall of moving blades.
+    if (sameColumn >= 4) return;
+
+    const float kind = hash01(seed * 37.7f + 4.3f);
+    p.action = kind < 0.12f ? PlatformAction::SWEEPER :
+               kind < 0.23f ? PlatformAction::TURRET :
+               kind < 0.34f ? PlatformAction::GEYSER :
+               kind < 0.45f ? PlatformAction::FAN :
+               kind < 0.56f ? PlatformAction::SPIKES :
+               kind < 0.67f ? PlatformAction::CRUSHER :
+               kind < 0.78f ? PlatformAction::ORBITER :
+               kind < 0.89f ? PlatformAction::PENDULUM :
+                              PlatformAction::VORTEX;
+    p.actionLeft = hash01(seed * 71.3f + 2.1f) > 0.5f;
+    p.actionPhase = hash01(seed * 13.1f + 8.7f) * 2.f * PI_F;
+    p.actionCooldown = 0.35f + hash01(seed * 19.7f + 1.3f) * 1.8f;
+    p.actionState = 0;
+    p.actionTimer = 0.f;
+    p.actionFlash = 0.f;
+}
+
+void Game::Impl::ensureIntroPlatformActions() {
+    // Make sure the opening screen always teaches the hazard language: launch
+    // vents and a gravity well on the first column, timed sweeps/traps and the
+    // swinging pendulum on the second, then an orbiter just beyond.
+    struct IntroRequest {
+        PlatformAction action;
+        int maxSegment;
+        float targetY;
+    };
+    const IntroRequest requests[] = {
+        {PlatformAction::GEYSER, 0, 350.f},
+        {PlatformAction::FAN, 0, 520.f},
+        {PlatformAction::TURRET, 0, 360.f},
+        {PlatformAction::VORTEX, 0, 470.f},
+        {PlatformAction::SWEEPER, 1, 620.f},
+        {PlatformAction::SPIKES, 1, 430.f},
+        {PlatformAction::CRUSHER, 1, 560.f},
+        {PlatformAction::PENDULUM, 1, 480.f},
+        {PlatformAction::ORBITER, 2, 500.f}
+    };
+    for (const IntroRequest& request : requests) {
+        int bestIndex = -1;
+        float bestCost = 1e9f;
+        for (int i = 2; i < static_cast<int>(plats.size()); ++i) {
+            const Platform& p = plats[i];
+            if (p.t != P_NORMAL || p.fixed || p.seg < 0 ||
+                p.seg > request.maxSegment || p.setpieceSlot > 0)
+                continue;
+            // Coins are fine: a launch vent or sweeping blade still reads
+            // clearly on the slab, and the coin sits safely above the action.
+            if (p.hasBuilding || p.hasChest || p.gem ||
+                p.power != POWER_NONE || p.w < 112.f ||
+                p.action != PlatformAction::NONE)
+                continue;
+            const float cost = std::fabs(p.y - request.targetY) +
+                               static_cast<float>(p.seg) * 28.f +
+                               std::fabs(p.x + p.w * 0.5f -
+                                         (ISLAND_W + SEG_W * 0.5f)) * 0.05f;
+            if (cost < bestCost) {
+                bestCost = cost;
+                bestIndex = i;
+            }
+        }
+        if (bestIndex < 0) continue;
+        Platform& p = plats[bestIndex];
+        p.action = request.action;
+        p.actionLeft = hash01(p.baseX * 0.047f + p.y * 0.019f) > 0.5f;
+        p.actionPhase = hash01(p.baseX * 0.031f + p.y * 0.013f + level) * 2.f * PI_F;
+        p.actionCooldown = 0.6f;
+        p.actionState = 0;
+        p.actionTimer = 0.f;
+        p.actionFlash = 0.f;
+    }
+}
+
+void Game::Impl::ensureTeleportPair() {
+    // Teleports are a rare, one-use shortcut: one pair per level from level 4.
+    // Random teleport spam is gone; these two pads are the only ones in the
+    // world, and using either pad spends the pair for the rest of the level.
+    if (level < 4) return;
+
+    struct Candidate {
+        int index;
+        float centerX;
+        float y;
+    };
+    std::vector<Candidate> candidates;
+    candidates.reserve(plats.size());
+    for (int i = 2; i < static_cast<int>(plats.size()); ++i) {
+        const Platform& p = plats[i];
+        if (p.t != P_NORMAL || p.fixed || p.seg < 1 || p.seg >= nSeg - 1)
+            continue;
+        if (p.setpieceSlot > 0 || p.hasBuilding || p.hasChest || p.coin ||
+            p.gem || p.power != POWER_NONE || p.action != PlatformAction::NONE)
+            continue;
+        if (p.w < 112.f || p.y < 260.f || p.y > WH - 360.f) continue;
+        candidates.push_back({i, p.x + p.w * 0.5f, p.y});
+    }
+    if (candidates.size() < 2) return;
+
+    int bestA = -1;
+    int bestB = -1;
+    float bestCost = 1e9f;
+    constexpr float minDistance = 650.f;
+    constexpr float maxDistance = 1900.f;
+    constexpr float idealDistance = 1350.f;
+    for (std::size_t a = 0; a < candidates.size(); ++a) {
+        for (std::size_t b = a + 1; b < candidates.size(); ++b) {
+            const float distance = std::fabs(candidates[a].centerX -
+                                             candidates[b].centerX);
+            if (distance < minDistance || distance > maxDistance) continue;
+            const float heightDelta = std::fabs(candidates[a].y -
+                                                candidates[b].y);
+            if (heightDelta > 760.f) continue;
+            float cost = std::fabs(distance - idealDistance) +
+                         heightDelta * 0.25f;
+            if (plats[candidates[a].index].seg ==
+                plats[candidates[b].index].seg)
+                cost += 450.f;
+            if (cost < bestCost) {
+                bestCost = cost;
+                bestA = candidates[a].index;
+                bestB = candidates[b].index;
+            }
+        }
+    }
+    if (bestA < 0 || bestB < 0) return;
+
+    Platform& src = plats[bestA];
+    Platform& dst = plats[bestB];
+    src.t = P_TELEPORT;
+    dst.t = P_TELEPORT;
+    src.teleportSpent = dst.teleportSpent = false;
+    src.tcool = dst.tcool = 0.f;
+    src.flash = dst.flash = 0.f;
+    src.phase = rf(0.f, 2.f * PI_F);
+    dst.phase = rf(0.f, 2.f * PI_F);
 }
 
 void Game::Impl::applyHandcraftedSetPiece() {
     if (nSeg <= 0) return;
-    const int segment = nSeg / 2;
+    // Each realm gets its own traversal landmark. These are deliberately placed
+    // halfway through the ascent so players meet the local trial before the
+    // prison citadel and final gate.
+    const int segment = std::clamp((nSeg * 2) / 5 + (level - 1) % 3, 0, nSeg - 1);
     const int firstRow = PER / 2 - 2;
     static constexpr std::array<float, 6> centers{{0.24f, 0.34f, 0.44f, 0.56f, 0.66f, 0.76f}};
     static constexpr std::array<float, 6> widths{{142.f, 124.f, 120.f, 124.f, 126.f, 142.f}};
@@ -371,31 +593,39 @@ void Game::Impl::applyHandcraftedSetPiece() {
         p.w = widths[slot];
         p.state = 0;
         p.timer = p.flash = 0.f;
+        p.landPulse = 0.f;
         p.alpha = 1.f;
         p.solid = true;
         p.fixed = false;
         p.coin = false;
         p.gem = false;
+        p.questRelic = false;
         p.power = POWER_NONE;
         p.hasBuilding = false;
         p.hasChest = false;
         p.amp = p.carry = 0.f;
         p.phase = 0.f;
         p.spd = 1.f;
+        p.action = PlatformAction::NONE;
+        p.actionState = 0;
+        p.actionTimer = p.actionCooldown = p.actionFlash = 0.f;
         p.setpieceSlot = slot + 1;
         switch (slot) {
             case 0: p.t = P_CHECKPOINT; break;
             case 1:
-                p.t = P_MOVING;
+                // The crossing changes by realm: shifting causeway, frozen
+                // bridge, or unstable underworld stone.
+                p.t = level % 3 == 0 ? P_TILTING : level >= 5 ? P_ICE : P_MOVING;
                 p.amp = 22.f;
                 p.spd = 0.9f;
                 p.phase = static_cast<float>(segment) * 0.7f;
                 break;
-            case 2: p.t = P_SPRING; break;
-            case 3: p.t = P_TILTING; break;
+            case 2: p.t = level >= 7 ? P_BLINK : P_SPRING; break;
+            case 3: p.t = level >= 8 ? P_SPIKE : P_TILTING; break;
             case 4:
                 p.t = level >= 5 ? P_ICE : P_NORMAL;
                 p.gem = true;
+                p.questRelic = level <= static_cast<int>(MythicCampaign::realms.size());
                 break;
             default: p.t = P_NORMAL; break;
         }
@@ -412,7 +642,8 @@ void Game::Impl::spawnPatrolEnemies() {
             const int row = (preferredRow + offset) % PER;
             const int candidate = 2 + segment * PER + row;
             const Platform& p = plats[candidate];
-            if (p.t == P_NORMAL && p.w >= 132.f && p.setpieceSlot == 0) {
+            if (p.t == P_NORMAL && p.w >= 132.f && p.setpieceSlot == 0 &&
+                p.action == PlatformAction::NONE) {
                 platformIndex = candidate;
                 break;
             }
@@ -523,8 +754,16 @@ void Game::Impl::spawnBlastParticles(float x, float y) {
 void Game::Impl::damageHealth(float amount) {
     const float previousHealth = health;
     health = std::max(0.f, health - std::max(0.f, amount));
-    levelDamageTaken += previousHealth - health;
-    if (previousHealth > health) playerHurtTimer = 0.24f;
+    const float lost = previousHealth - health;
+    levelDamageTaken += lost;
+    if (lost > 0.f) {
+        playerHurtTimer = 0.24f;
+        if (lost >= 4.f && !over && !arrived) {
+            if (lost >= 10.f) flowSurgeTimer = 0.f;
+            flow = std::max(0.f, flow - std::min(40.f, 12.f + lost * 0.6f));
+            flowPulse = 0.f;
+        }
+    }
 }
 
 void Game::Impl::explodeFallingBomb(const FallingObject& object, bool canDamagePlayer) {
@@ -576,7 +815,7 @@ void Game::Impl::collectPowerup(PowerType power) {
     else if (power == POWER_SPEED) speedTimer = std::max(speedTimer, 8.f);
     else if (power == POWER_JUMP) jumpTimer = std::max(jumpTimer, 8.f);
     else if (power == POWER_PARACHUTE) parachuteTimer = std::max(parachuteTimer, 8.f);
-    else if (power == POWER_HEALTH) health = std::min(MAX_PLAYER_HEALTH, health + 30.f);
+    else if (power == POWER_HEALTH) health = std::min(maxPlayerHealth(), health + 30.f);
     bonus += 50;
 }
 
@@ -686,6 +925,7 @@ void Game::Impl::updatePlatforms(float dt) {
         p.oldTilt = p.tilt;
         p.dx = 0;
         p.tcool -= dt; p.flash -= dt;
+        p.landPulse = std::max(0.f, p.landPulse - dt * 3.1f);
         p.chestOpenTimer = std::max(0.f, p.chestOpenTimer - dt);
         if (p.t == P_BRIDGE) {
             p.y += rise * dt;
@@ -744,6 +984,464 @@ float Game::Impl::platformSurfaceY(const Platform& p, float x, bool previous) co
     const float centerY = previous ? p.oldY : p.y;
     const float angle = previous ? p.oldTilt : p.tilt;
     return centerY + std::sin(angle) * (x - (p.x + p.w * 0.5f));
+}
+
+float Game::Impl::platformSweeperX(const Platform& p) const {
+    const float amplitude = std::max(8.f, p.w * 0.5f - 30.f);
+    return p.x + p.w * 0.5f +
+           std::sin(worldTime * 2.25f + p.actionPhase) * amplitude;
+}
+
+float Game::Impl::platformTurretX(const Platform& p) const {
+    return p.actionLeft ? p.x + 21.f : p.x + p.w - 21.f;
+}
+
+float Game::Impl::platformGeyserStrength(const Platform& p) const {
+    const float cycle = 3.4f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 2.30f || phase > 2.95f) return 0.f;
+    const float local = phase - 2.30f;
+    return std::clamp(std::min(local / 0.10f, (2.95f - phase) / 0.12f),
+                      0.f, 1.f);
+}
+
+float Game::Impl::platformGeyserCharge(const Platform& p) const {
+    const float cycle = 3.4f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 1.45f || phase > 2.30f) return 0.f;
+    return std::clamp((phase - 1.45f) / 0.85f, 0.f, 1.f);
+}
+
+float Game::Impl::platformFanStrength(const Platform& p) const {
+    const float cycle = 4.4f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 2.40f || phase > 4.00f) return 0.f;
+    return std::clamp(std::min((phase - 2.40f) / 0.22f,
+                               (4.00f - phase) / 0.25f),
+                      0.f, 1.f);
+}
+
+float Game::Impl::platformFanCharge(const Platform& p) const {
+    const float cycle = 4.4f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 1.80f || phase >= 2.40f) return 0.f;
+    return std::clamp((phase - 1.80f) / 0.60f, 0.f, 1.f);
+}
+
+float Game::Impl::platformSpikeExtend(const Platform& p) const {
+    const float cycle = 3.6f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 1.95f || phase > 2.95f) return 0.f;
+    if (phase < 2.20f) return std::clamp((phase - 1.95f) / 0.25f, 0.f, 1.f);
+    if (phase <= 2.65f) return 1.f;
+    return std::clamp((2.95f - phase) / 0.30f, 0.f, 1.f);
+}
+
+float Game::Impl::platformSpikeWarning(const Platform& p) const {
+    const float cycle = 3.6f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 1.50f || phase >= 1.95f) return 0.f;
+    return std::clamp((phase - 1.50f) / 0.45f, 0.f, 1.f);
+}
+
+float Game::Impl::platformCrusherDrop(const Platform& p) const {
+    const float cycle = 4.2f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 2.35f || phase > 3.50f) return 0.f;
+    if (phase < 2.53f) {
+        const float t = (phase - 2.35f) / 0.18f;
+        return t * t;
+    }
+    if (phase <= 2.95f) return 1.f;
+    const float t = (phase - 2.95f) / 0.55f;
+    return 1.f - t * t * (3.f - 2.f * t);
+}
+
+float Game::Impl::platformCrusherCharge(const Platform& p) const {
+    const float cycle = 4.2f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 1.60f || phase >= 2.35f) return 0.f;
+    return std::clamp((phase - 1.60f) / 0.75f, 0.f, 1.f);
+}
+
+void Game::Impl::platformOrbiterPos(const Platform& p, float& x, float& y) const {
+    const float angle = worldTime * 1.7f + p.actionPhase;
+    const float radius = std::min(78.f, p.w * 0.33f);
+    x = p.x + p.w * 0.5f + std::cos(angle) * radius;
+    y = p.y + 42.f + std::sin(angle) * 16.f;
+}
+
+float Game::Impl::platformPendulumStrength(const Platform& p) const {
+    const float cycle = 4.0f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 2.05f || phase >= 3.15f) return 0.f;
+    return std::clamp(std::min((phase - 2.05f) / 0.08f,
+                               (3.15f - phase) / 0.10f), 0.f, 1.f);
+}
+
+float Game::Impl::platformPendulumCharge(const Platform& p) const {
+    const float cycle = 4.0f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 1.35f || phase >= 2.05f) return 0.f;
+    return std::clamp((phase - 1.35f) / 0.70f, 0.f, 1.f);
+}
+
+void Game::Impl::platformPendulumPos(const Platform& p, float& x, float& y,
+                                     float& angle) const {
+    const float cycle = 4.0f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    const float side = p.actionLeft ? 1.f : -1.f;
+    constexpr float amplitude = 0.92f;
+    if (phase <= 2.05f) {
+        const float creep = phase <= 1.35f
+            ? 0.f : (phase - 1.35f) / 0.70f;
+        angle = side * amplitude * (1.f + 0.05f * creep);
+        if (phase <= 1.35f)
+            angle += std::sin(worldTime * 2.4f + p.actionPhase) * 0.018f;
+    } else if (phase <= 3.15f) {
+        const float t = std::clamp((phase - 2.05f) / 1.10f, 0.f, 1.f);
+        angle = side * amplitude * std::cos(PI_F * t);
+    } else {
+        const float t = std::clamp((phase - 3.15f) / 0.85f, 0.f, 1.f);
+        const float eased = t * t * (3.f - 2.f * t);
+        angle = side * amplitude * (2.f * eased - 1.f);
+    }
+    const float pivotX = p.x + p.w * 0.5f;
+    const float pivotY = p.y + 186.f;
+    constexpr float armLength = 140.f;
+    x = pivotX + std::sin(angle) * armLength;
+    y = pivotY - std::cos(angle) * armLength;
+}
+
+void Game::Impl::platformVortexCore(const Platform& p, float& x, float& y) const {
+    x = p.x + p.w * 0.5f;
+    y = p.y + 26.f;
+}
+
+float Game::Impl::platformVortexStrength(const Platform& p) const {
+    const float cycle = 4.6f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 2.45f || phase >= 3.85f) return 0.f;
+    return std::clamp(std::min((phase - 2.45f) / 0.14f,
+                               (3.85f - phase) / 0.22f), 0.f, 1.f);
+}
+
+float Game::Impl::platformVortexCharge(const Platform& p) const {
+    const float cycle = 4.6f;
+    const float phase = std::fmod(worldTime + p.actionPhase, cycle);
+    if (phase <= 1.70f || phase >= 2.45f) return 0.f;
+    return std::clamp((phase - 1.70f) / 0.75f, 0.f, 1.f);
+}
+
+void Game::Impl::updatePlatformActions(float dt) {
+    constexpr float turretChargeTime = 0.68f;
+    for (Platform& p : plats) {
+        if (p.action == PlatformAction::NONE) continue;
+        p.actionFlash = std::max(0.f, p.actionFlash - dt * 3.8f);
+        p.actionCooldown = std::max(0.f, p.actionCooldown - dt);
+        if (p.action == PlatformAction::TURRET) {
+            if (!p.solid || p.t != P_NORMAL) {
+                p.actionState = 0;
+                p.actionTimer = 0.f;
+                continue;
+            }
+            if (over || arrived || openingMessageTimer > 0.f) {
+                p.actionState = 0;
+                p.actionTimer = 0.f;
+                continue;
+            }
+            const float turretX = platformTurretX(p);
+            const float aimX = pl.x - turretX;
+            const float aimY = (pl.y + pl.h * 0.45f) - (p.y + 23.f);
+            const bool inRange = std::fabs(aimX) < 560.f &&
+                                 std::fabs(aimY) < 360.f;
+            if (p.actionState == 0) {
+                if (p.actionCooldown <= 0.f && inRange) {
+                    p.actionState = 1;
+                    p.actionTimer = 0.f;
+                }
+                continue;
+            }
+            if (!inRange) {
+                p.actionState = 0;
+                p.actionTimer = 0.f;
+                p.actionCooldown = 0.45f;
+                continue;
+            }
+            p.actionTimer += dt;
+            if (p.actionTimer < turretChargeTime) continue;
+            const float muzzleX = turretX + (aimX >= 0.f ? 13.f : -13.f);
+            const float muzzleY = p.y + 24.f;
+            float shotX = pl.x - muzzleX;
+            float shotY = (pl.y + pl.h * 0.5f) - muzzleY;
+            const float length = std::max(1.f, std::sqrt(shotX * shotX + shotY * shotY));
+            shotX /= length;
+            shotY /= length;
+            constexpr float runeShotSpeed = 300.f;
+            EnemyProjectile shot;
+            shot.type = EnemyProjectileType::RUNE;
+            shot.x = muzzleX + shotX * 10.f;
+            shot.y = muzzleY + shotY * 10.f;
+            shot.vx = shotX * runeShotSpeed;
+            shot.vy = shotY * runeShotSpeed;
+            shot.lifetime = 3.8f;
+            if (enemyProjectiles.size() < 160) enemyProjectiles.push_back(shot);
+            p.actionState = 0;
+            p.actionTimer = 0.f;
+            p.actionCooldown = 2.25f;
+            p.actionFlash = 1.f;
+            const float screenX = turretX - camX;
+            const float screenY = SY(p.y);
+            if (screenX > -40.f && screenX < W + 40.f &&
+                screenY > -80.f && screenY < H + 80.f)
+                audio.play(SoundEffect::RuneShot);
+            continue;
+        }
+        if (p.action == PlatformAction::SWEEPER ||
+            p.action == PlatformAction::GEYSER ||
+            p.action == PlatformAction::ORBITER)
+            continue;
+        if (!p.solid || p.t != P_NORMAL || over || arrived ||
+            openingMessageTimer > 0.f) {
+            p.actionState = 0;
+            continue;
+        }
+        const float viewX = p.x + p.w * 0.5f;
+        const float screenY = SY(p.y + 30.f);
+        const bool onScreen = p.x + p.w > camX - 60.f &&
+                              p.x < camX + W + 60.f &&
+                              screenY > -260.f && screenY < H + 120.f;
+        if (p.action == PlatformAction::FAN) {
+            if (platformFanStrength(p) > 0.f) {
+                if (p.actionState == 0) {
+                    p.actionState = 1;
+                    if (onScreen) audio.play(SoundEffect::FanUpdraft);
+                }
+            } else {
+                p.actionState = 0;
+            }
+        } else if (p.action == PlatformAction::SPIKES) {
+            if (platformSpikeExtend(p) > 0.f) {
+                if (p.actionState == 0) {
+                    p.actionState = 1;
+                    p.actionFlash = 1.f;
+                    if (onScreen) audio.play(SoundEffect::SpikeTrap);
+                }
+            } else {
+                p.actionState = 0;
+            }
+        } else if (p.action == PlatformAction::CRUSHER) {
+            if (platformCrusherDrop(p) >= 0.86f) {
+                if (p.actionState == 0) {
+                    p.actionState = 1;
+                    p.actionFlash = 1.f;
+                    if (onScreen) {
+                        audio.play(SoundEffect::CrusherSlam);
+                        triggerImpact(0.34f, viewX, p.y + 24.f, 0.014f, 0.f);
+                        spawnPlatformBurst(p, viewX, p.y + 4.f, 24.f, 8, 0.8f, true);
+                    }
+                }
+            } else {
+                p.actionState = 0;
+            }
+        } else if (p.action == PlatformAction::PENDULUM) {
+            if (platformPendulumStrength(p) > 0.f) {
+                if (p.actionState == 0) {
+                    p.actionState = 1;
+                    if (onScreen) audio.play(SoundEffect::PendulumWhoosh);
+                }
+            } else {
+                p.actionState = 0;
+            }
+        } else if (p.action == PlatformAction::VORTEX) {
+            if (platformVortexStrength(p) > 0.f) {
+                if (p.actionState == 0) {
+                    p.actionState = 1;
+                    if (onScreen) audio.play(SoundEffect::VortexPull);
+                }
+            } else {
+                p.actionState = 0;
+            }
+        }
+    }
+}
+
+bool Game::Impl::collidePlatformActions(float dt) {
+    if (over || arrived) return false;
+    for (Platform& p : plats) {
+        if (p.action == PlatformAction::NONE || !p.solid || p.t != P_NORMAL)
+            continue;
+        if (p.action == PlatformAction::SWEEPER) {
+            const float bladeX = platformSweeperX(p);
+            const float bladeY = p.y + 13.f;
+            if (std::fabs(pl.x - bladeX) < pl.w * 0.5f + 12.f &&
+                pl.y < bladeY + 14.f && pl.y + pl.h > bladeY - 14.f) {
+                const float side = pl.x >= bladeX ? 1.f : -1.f;
+                pl.vx = side * 310.f;
+                pl.vy = std::max(pl.vy, 240.f);
+                pl.grounded = false;
+                pl.ground = -1;
+                p.actionFlash = 1.f;
+                spawnPlatformBurst(p, bladeX, p.y + 9.f, 18.f, 6, 0.85f, true);
+                if (p.actionCooldown <= 0.f) {
+                    p.actionCooldown = 0.55f;
+                    if (applyContactDamageAmount(16.f)) return true;
+                }
+            }
+        } else if (p.action == PlatformAction::GEYSER) {
+            const float strength = platformGeyserStrength(p);
+            if (strength <= 0.f) continue;
+            const float ventX = p.x + p.w * 0.5f;
+            const bool inColumn = std::fabs(pl.x - ventX) < 26.f &&
+                                  pl.y > p.y - 8.f && pl.y < p.y + 190.f;
+            if (!inColumn || pl.vy >= 980.f) continue;
+            pl.vy = 1140.f;
+            pl.grounded = false;
+            pl.ground = -1;
+            jumping = false;
+            jbuf = 0.f;
+            airJumps = maxAirJumps;
+            jumpStretchTimer = 0.2f;
+            airRollTimer = AIRBORNE_ROLL_DURATION;
+            tornadoSpin = 0.f;
+            if (p.actionCooldown <= 0.f) {
+                p.actionFlash = 1.f;
+                audio.play(SoundEffect::Geyser);
+                triggerImpact(0.42f, pl.x, pl.y + 4.f, 0.f, 0.35f);
+                spawnPlatformBurst(p, ventX, p.y + 3.f, 24.f, 14, 1.1f, true);
+                p.actionCooldown = 0.12f;
+            }
+        } else if (p.action == PlatformAction::FAN) {
+            const float strength = platformFanStrength(p);
+            if (strength <= 0.f) continue;
+            const float ventX = p.x + p.w * 0.5f;
+            if (std::fabs(pl.x - ventX) < 34.f &&
+                pl.y >= p.y - 6.f && pl.y < p.y + 248.f) {
+                // Stay planted on the slab while the wind ramps up; physics
+                // lifts the player off naturally once the updraft overcomes
+                // gravity, so a rising platform can never strand them below.
+                if (pl.vy > 0.f) jumping = false;
+                pl.vy = std::min(pl.vy + 2750.f * strength * dt, 390.f);
+                pl.vx += std::clamp((ventX - pl.x) * 90.f, -26.f, 26.f) *
+                         strength * dt;
+            }
+        } else if (p.action == PlatformAction::SPIKES) {
+            const float extend = platformSpikeExtend(p);
+            if (extend <= 0.50f) continue;
+            const float centerX = p.x + p.w * 0.5f;
+            const float halfStrip = std::min(38.f, p.w * 0.28f);
+            const float tipY = p.y + 17.f * extend;
+            if (std::fabs(pl.x - centerX) < halfStrip + pl.w * 0.25f &&
+                pl.y < tipY && pl.y + pl.h > p.y - 2.f) {
+                if (p.actionCooldown <= 0.f) {
+                    p.actionCooldown = 0.80f;
+                    p.actionFlash = 1.f;
+                    if (applyContactDamageAmount(11.f)) return true;
+                    pl.vy = std::max(pl.vy, 250.f);
+                    pl.grounded = false;
+                    pl.ground = -1;
+                    jumping = false;
+                    triggerImpact(0.24f, pl.x, p.y + 4.f, 0.f, 0.08f);
+                }
+            }
+        } else if (p.action == PlatformAction::CRUSHER) {
+            const float drop = platformCrusherDrop(p);
+            if (drop <= 0.86f) continue;
+            const float centerX = p.x + p.w * 0.5f;
+            const float headHalf = std::min(30.f, p.w * 0.20f);
+            const float bottom = p.y + 20.f + (1.f - drop) * 128.f;
+            const float top = bottom + 26.f;
+            if (std::fabs(pl.x - centerX) < headHalf + pl.w * 0.35f &&
+                pl.y + pl.h > bottom && pl.y < top) {
+                if (p.actionCooldown <= 0.f) {
+                    p.actionCooldown = 0.90f;
+                    p.actionFlash = 1.f;
+                    if (applyContactDamageAmount(15.f)) return true;
+                    const float side = pl.x >= centerX ? 1.f : -1.f;
+                    pl.vx = side * 220.f;
+                    pl.vy = std::max(pl.vy, 180.f);
+                    pl.grounded = false;
+                    pl.ground = -1;
+                    jumping = false;
+                    triggerImpact(0.32f, pl.x, p.y + 10.f, 0.01f, 0.06f);
+                }
+            }
+        } else if (p.action == PlatformAction::ORBITER) {
+            float orbX = 0.f, orbY = 0.f;
+            platformOrbiterPos(p, orbX, orbY);
+            if (std::fabs(pl.x - orbX) < pl.w * 0.5f + 10.f &&
+                std::fabs(pl.y + pl.h * 0.5f - orbY) < pl.h * 0.5f + 10.f) {
+                if (p.actionCooldown <= 0.f) {
+                    p.actionCooldown = 0.85f;
+                    p.actionFlash = 1.f;
+                    if (applyContactDamageAmount(9.f)) return true;
+                    const float side = pl.x >= orbX ? 1.f : -1.f;
+                    pl.vx = side * 70.f;
+                    pl.vy = std::max(pl.vy, 120.f);
+                    pl.grounded = false;
+                    pl.ground = -1;
+                    jumping = false;
+                    triggerImpact(0.22f, orbX, orbY, 0.f, 0.06f);
+                }
+            }
+        } else if (p.action == PlatformAction::PENDULUM) {
+            const float strength = platformPendulumStrength(p);
+            if (strength <= 0.20f) continue;
+            float bobX = 0.f, bobY = 0.f, armAngle = 0.f;
+            platformPendulumPos(p, bobX, bobY, armAngle);
+            if (std::fabs(pl.x - bobX) < pl.w * 0.5f + 14.f &&
+                pl.y < bobY + 14.f && pl.y + pl.h > bobY - 14.f) {
+                if (p.actionCooldown <= 0.f) {
+                    p.actionCooldown = 0.85f;
+                    p.actionFlash = 1.f;
+                    if (applyContactDamageAmount(13.f)) return true;
+                    const float pushDir = p.actionLeft ? -1.f : 1.f;
+                    pl.vx = pushDir * 255.f;
+                    pl.vy = std::max(pl.vy, 210.f);
+                    pl.grounded = false;
+                    pl.ground = -1;
+                    jumping = false;
+                    triggerImpact(0.30f, bobX, bobY, 0.f, 0.06f);
+                    spawnPlatformBurst(p, bobX, bobY, 18.f, 7, 0.85f, true);
+                }
+            }
+        } else if (p.action == PlatformAction::VORTEX) {
+            const float strength = platformVortexStrength(p);
+            if (strength <= 0.f) continue;
+            float coreX = 0.f, coreY = 0.f;
+            platformVortexCore(p, coreX, coreY);
+            const float playerCy = pl.y + pl.h * 0.5f;
+            const float dx = coreX - pl.x;
+            const float dy = coreY - playerCy;
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            constexpr float pullRadius = 190.f;
+            if (dist >= pullRadius || dist <= 0.01f) continue;
+            const float proximity = 1.f - 0.5f * dist / pullRadius;
+            const float pullSpeed = 135.f * strength * proximity;
+            pl.x = std::clamp(pl.x + (dx / dist) * pullSpeed * dt,
+                              pl.w * 0.5f, worldW - pl.w * 0.5f);
+            if (!pl.grounded) {
+                pl.vx += (dx / dist) * 140.f * strength * dt;
+                pl.vy += (dy / dist) * 90.f * strength * dt;
+            }
+            if (dist < 30.f && p.actionCooldown <= 0.f) {
+                p.actionCooldown = 0.95f;
+                p.actionFlash = 1.f;
+                if (applyContactDamageAmount(10.f)) return true;
+                const float pushX = dist > 0.01f ? -dx / dist
+                                                 : (faceDir >= 0 ? -1.f : 1.f);
+                const float pushY = dist > 0.01f ? -dy / dist : 1.f;
+                pl.vx = pushX * 235.f;
+                pl.vy = std::max(pl.vy, 190.f + std::max(0.f, pushY) * 40.f);
+                pl.grounded = false;
+                pl.ground = -1;
+                jumping = false;
+                triggerImpact(0.32f, coreX, coreY, 0.f, 0.05f);
+                spawnPlatformBurst(p, coreX, coreY, 20.f, 8, 0.9f, true);
+            }
+        }
+    }
+    return false;
 }
 
 void Game::Impl::physics(Actor& a, float dt, bool& bounced) {
@@ -805,11 +1503,12 @@ float Game::Impl::approach(float v, float target, float d) {
 
 void Game::Impl::tryTeleport(Actor& a, int idx) {
     Platform& src = plats[idx];
-    if (src.tcool > 0) return;
+    if (src.tcool > 0 || src.teleportSpent) return;
     std::vector<int> c;
     for (int i = 2; i < (int)plats.size(); i++) {
         const Platform& q = plats[i];
-        if (i != idx && q.t == P_TELEPORT && q.solid && q.tcool <= 0 && q.y > 80.f && q.y < WH - 260.f &&
+        if (i != idx && q.t == P_TELEPORT && !q.teleportSpent && q.solid &&
+            q.tcool <= 0 && q.y > 80.f && q.y < WH - 260.f &&
             std::fabs(q.x - src.x) < 2000.f && std::fabs(q.x - src.x) > 250.f) c.push_back(i);
     }
     if (c.empty()) return;
@@ -818,8 +1517,15 @@ void Game::Impl::tryTeleport(Actor& a, int idx) {
     a.x = dst.x + dst.w * 0.5f; a.y = dst.y; a.vy = 0; a.vx = 0;
     a.grounded = true; a.ground = d;
     src.tcool = dst.tcool = 1.0f;
+    src.teleportSpent = dst.teleportSpent = true;
     src.flash = dst.flash = 0.4f;
+    src.landPulse = dst.landPulse = 1.f;
+    spawnPlatformBurst(src, src.x + src.w * 0.5f, src.y + 2.f,
+                       src.w * 0.25f, 10, 0.9f, true);
+    spawnPlatformBurst(dst, dst.x + dst.w * 0.5f, dst.y + 2.f,
+                       dst.w * 0.25f, 12, 1.f, true);
     if (&a == &pl) audio.play(SoundEffect::Teleport);
+    if (&a == &pl) mythicUsedPortalThisLevel = true;
 }
 
 void Game::Impl::updatePlayer(float dt) {
@@ -862,11 +1568,20 @@ void Game::Impl::updatePlayer(float dt) {
     }
     if (platformPullEdge && platformPullCharges > 0 && !arrived && !over) startPlatformPull();
     if (bridgeEdge && bridgeCharges > 0 && !arrived && !over) createTemporaryBridge();
-    if (fireEdge && fireCharges > 0 && !arrived && !over) {
-        --fireCharges; fireActive = true; fireTimer = 1.8f;
+    if (fireEdge && fireCooldown <= 0.f && !arrived && !over) {
+        const PlayerRoster::Profile& weapon = PlayerRoster::get(selectedCharacter);
+        fireCooldown = weapon.fireCooldown;
+        fireActive = true; fireTimer = 0.14f;
         fireDir = faceDir;
         fireX = pl.x + fireDir * (pl.w * 0.5f + 12.f);
         fireY = pl.y + pl.h * 0.55f;
+        const int pelletCount = weapon.firePellets;
+        for (int pellet = 0; pellet < pelletCount; ++pellet) {
+            const float spread = (static_cast<float>(pellet) -
+                                  static_cast<float>(pelletCount - 1) * 0.5f) * 17.f;
+            playerFireShots.push_back({fireX, fireY + spread, 1.8f, fireDir,
+                                       weapon.fireSpeed});
+        }
         audio.play(SoundEffect::FireShot);
     }
     if (flamethrowerEdge && flamethrowerCharges > 0 && !arrived && !over) {
@@ -885,13 +1600,23 @@ void Game::Impl::updatePlayer(float dt) {
     }
     bool ice = pl.grounded && pl.ground >= 0 && plats[pl.ground].t == P_ICE;
     float speedScale = (speedTimer > 0 ? 1.45f : 1.f) * (slowTimer > 0 ? 0.62f : 1.f);
-    float maxSpeed = P_SPEED * speedScale;
+    float maxSpeed = P_SPEED * speedScale * PlayerRoster::get(selectedCharacter).speedScale;
     float acc = pl.grounded ? (ice ? 320.f : 3400.f) : 2400.f;
     if (freezeTimer > 0.f) pl.vx = 0.f;
     else pl.vx = approach(pl.vx, in * maxSpeed, acc * speedScale * dt);
 
     if (pl.grounded) { coyote = 0.10f; airJumps = maxAirJumps; jumping = false; }
-    else coyote -= dt;
+    if (pl.grounded) {
+        airRollTimer = 0.f;
+        tornadoSpin = 0.f;
+    } else {
+        coyote -= dt;
+        airRollTimer = std::max(0.f, airRollTimer - dt);
+        if (pl.vy < 0.f)
+            tornadoSpin -= TORNADO_SPIN_SPEED * dt;
+        else
+            tornadoSpin = 0.f;
+    }
     if (jumpEdge && freezeTimer <= 0.f) jbuf = 0.10f; else jbuf -= dt;
 
     if (downEdge && pl.grounded && freezeTimer <= 0.f) {
@@ -902,11 +1627,16 @@ void Game::Impl::updatePlayer(float dt) {
         pl.vy = JUMP_V * (jumpTimer > 0 ? 1.24f : 1.f); coyote = 0; jbuf = 0; jumping = true;
         pl.grounded = false; pl.ground = -1;
         jumpStretchTimer = 0.18f;
+        airRollTimer = AIRBORNE_ROLL_DURATION;
+        tornadoSpin = 0.f;
         audio.play(SoundEffect::Jump);
         triggerImpact(0.38f, pl.x, pl.y, 0.f, 0.f);
     } else if (freezeTimer <= 0.f && jumpEdge && coyote <= 0 && airJumps > 0) {
         pl.vy = JUMP_V * (jumpTimer > 0 ? 1.24f : 0.92f); airJumps--; jumping = true;
         jumpStretchTimer = 0.18f;
+        airRollTimer = AIRBORNE_ROLL_DURATION;
+        tornadoSpin = 0.f;
+        triggerDoubleJumpThrust();
         audio.play(SoundEffect::Jump);
         triggerImpact(0.32f, pl.x, pl.y, 0.f, 0.f);
     }
@@ -918,6 +1648,11 @@ void Game::Impl::updatePlayer(float dt) {
         footstepTimer -= dt;
         if (footstepTimer <= 0) {
             audio.play(SoundEffect::Footstep);
+            if (pl.ground >= 0 && pl.ground < static_cast<int>(plats.size())) {
+                const Platform& step = plats[pl.ground];
+                spawnPlatformBurst(step, pl.x - faceDir * 5.f, pl.y + 0.5f,
+                                   7.f, 2, 0.34f, false);
+            }
             footstepTimer = 0.34f;
         }
     } else {
@@ -927,10 +1662,33 @@ void Game::Impl::updatePlayer(float dt) {
     if (bounced) {
         jumping = false;
         triggerImpact(0.7f, pl.x, pl.y, 0.025f, 0.7f);
+        for (int i = 2; i < static_cast<int>(plats.size()); ++i) {
+            Platform& spring = plats[i];
+            if (spring.t != P_SPRING || std::fabs(pl.y - spring.y) > 8.f) continue;
+            if (pl.x + pl.w * 0.4f <= spring.x ||
+                pl.x - pl.w * 0.4f >= spring.x + spring.w) continue;
+            spring.landPulse = 1.f;
+            spawnPlatformBurst(spring, pl.x, pl.y + 2.f,
+                               spring.w * 0.24f, 13, 1.f, true);
+            break;
+        }
     }
     if (!wasG && pl.grounded) {
         landingSquashTimer = 0.22f;
         audio.play(SoundEffect::Land);
+        if (pl.ground >= 0 && pl.ground < static_cast<int>(plats.size())) {
+            Platform& landed = plats[pl.ground];
+            mythicUsedSpringThisLevel |= landed.t == P_SPRING;
+            mythicCrossedMovingPlatformThisLevel |=
+                landed.t == P_MOVING || landed.t == P_TILTING;
+            mythicTouchedLandmarkThisLevel |= landed.setpieceSlot > 0;
+            const float landStrength = std::clamp(0.4f + impactSpeed / 1500.f, 0.4f, 1.f);
+            landed.landPulse = std::max(landed.landPulse, landStrength);
+            spawnPlatformBurst(landed, pl.x, pl.y + 1.f,
+                               impactSpeed > 700.f ? 28.f : 20.f,
+                               impactSpeed > 700.f ? 10 : 6,
+                               landStrength, false);
+        }
         if (impactSpeed > 480.f) {
             const float strength = std::clamp(impactSpeed / 1500.f, 0.2f, 0.58f);
             triggerImpact(strength, pl.x, pl.y,
@@ -939,16 +1697,32 @@ void Game::Impl::updatePlayer(float dt) {
         }
     }
 
+    if (collidePlatformActions(dt)) return;
+
     if (pl.grounded && pl.ground >= 0) {
         Platform& p = plats[pl.ground];
+        mythicUsedSpringThisLevel |= p.t == P_SPRING;
+        mythicCrossedMovingPlatformThisLevel |= p.t == P_MOVING || p.t == P_TILTING;
+        mythicTouchedLandmarkThisLevel |= p.setpieceSlot > 0;
         if (p.t == P_CHECKPOINT && checkpointPlatform != pl.ground) {
             checkpointPlatform = pl.ground;
             p.fixed = true;
+            p.landPulse = 1.f;
             bonus += 150;
             checkpointCueX = p.x + p.w * 0.5f;
             checkpointCueY = p.y;
+            spawnPlatformBurst(p, p.x + p.w * 0.5f, p.y + 2.f,
+                               p.w * 0.30f, 18, 1.f, true);
             checkpointPulseTimer = 1.25f;
             checkpointNotifyTimer = 2.5f;
+            rivalMessage = MythicDialogue::choose(
+                level, MythicDialogue::Speaker::WAYFARER,
+                MythicDialogue::Event::CHECKPOINT,
+                static_cast<unsigned>(checkpointPlatform + level)).data();
+            rivalMessageSpeaker = "THE GOD OF THE WAY";
+            rivalMessageTimer = 3.2f;
+            dispatchMythicScene(MythicScene::EventKind::SafeSurfaceReached);
+            recordMythicContractBeat(1);
             triggerImpact(0.28f, checkpointCueX, checkpointCueY, 0.f, 0.f);
             audio.play(SoundEffect::Checkpoint);
         }
@@ -957,13 +1731,15 @@ void Game::Impl::updatePlayer(float dt) {
     }
     if (pl.y + pl.h > CEIL_Y) { hitPlayer(true); return; }
     if (pl.y < LAVA_Y) { hitPlayer(true); return; }
+    mythicChangedElevationThisLevel |= std::fabs(pl.y - SAFE_Y) > 120.f;
 }
 
 bool Game::Impl::selectablePlatform(int index) const {
     if (index < 2 || index >= static_cast<int>(plats.size())) return false;
     const Platform& p = plats[index];
     float alpha = p.t == P_BROKEN && p.state == 2 ? std::max(0.f, 1.f - p.timer * 1.6f) : p.alpha;
-    return alpha > 0.1f && p.t != P_CAR_PLATFORM && p.t != P_PRISON && p.t != P_CHECKPOINT && p.t != P_BRIDGE;
+    return alpha > 0.1f && p.t != P_CAR_PLATFORM && p.t != P_PRISON &&
+        p.t != P_CHECKPOINT && p.t != P_BRIDGE && p.t != P_TELEPORT;
 }
 
 int Game::Impl::hoveredPlatformIndex() const {
@@ -983,18 +1759,19 @@ bool Game::Impl::randomizeSelectedPlatform() {
     if (index < 0) return false;
     Platform& p = plats[index];
     std::vector<PType> types{P_NORMAL, P_BROKEN, P_SPRING, P_ICE, P_CONVEYOR, P_BLINK, P_SPIKE, P_MOVING, P_TILTING};
-    bool hasOtherTeleporter = false;
-    for (int i = 2; i < static_cast<int>(plats.size()); i++)
-        if (i != index && plats[i].t == P_TELEPORT && plats[i].solid) hasOtherTeleporter = true;
-    if (hasOtherTeleporter) types.push_back(P_TELEPORT);
     types.erase(std::remove(types.begin(), types.end(), p.t), types.end());
     if (types.empty()) return false;
 
     p.t = types[rng() % types.size()];
     p.solid = true; p.stood = false;
     p.state = 0; p.timer = 0; p.tcool = 0; p.flash = 0; p.alpha = 1.f;
+    p.teleportSpent = false;
+    p.landPulse = 0.f;
     p.tilt = p.oldTilt = p.tiltVelocity = 0.f;
     p.carry = 0; p.amp = 0; p.spd = 1.f; p.phase = 0; p.dx = 0;
+    p.action = PlatformAction::NONE;
+    p.actionState = 0;
+    p.actionTimer = p.actionCooldown = p.actionFlash = 0.f;
     switch (p.t) {
         case P_CONVEYOR: p.carry = (rf(0.f, 1.f) < 0.5f ? -1.f : 1.f) * rf(110.f, 170.f); break;
         case P_BLINK: p.phase = rf(0.f, 3.f); break;
@@ -1238,10 +2015,10 @@ void Game::Impl::updateNetEnemies(float dt) {
                 jumper.dead = true;
                 jumper.playerKilled = true;
                 ++levelKills;
-                bonus += 100;
                 if (jumper.rival) announceRivalDefeat();
                 triggerImpact(0.72f, jumper.a.x, jumper.a.y + jumper.a.h * 0.5f,
                               0.025f, 0.6f);
+                awardPlayerKill(100, jumper.a.x, jumper.a.y + jumper.a.h * 0.5f);
                 audio.play(SoundEffect::Stomp);
             }
         }
@@ -1259,9 +2036,9 @@ void Game::Impl::updateNetEnemies(float dt) {
                 enemy.a.x < 0.f || enemy.a.x > worldW) {
                 enemy.netThrown = false;
                 enemy.dead = true;
-                bonus += 80;
                 triggerImpact(0.62f, enemy.a.x, enemy.a.y + enemy.a.h * 0.5f,
                               0.02f, 0.5f);
+                awardPlayerKill(80, enemy.a.x, enemy.a.y + enemy.a.h * 0.5f);
                 audio.play(SoundEffect::Stomp);
             }
         }
@@ -1443,10 +2220,11 @@ void Game::Impl::updateFireball(float dt) {
                     j.dead = true;
                     j.playerKilled = true;
                     levelKills++;
-                    bonus += 100;
                     if (j.rival) announceRivalDefeat();
                     triggerImpact(0.76f, j.a.x, j.a.y + j.a.h * 0.5f, 0.04f, 0.85f);
+                    awardPlayerKill(100, j.a.x, j.a.y + j.a.h * 0.5f);
                 }
+                audio.play(SoundEffect::FireImpact);
                 return true;
             }
         }
@@ -1454,9 +2232,19 @@ void Game::Impl::updateFireball(float dt) {
     };
 
     if (fireActive) {
-        fireX += fireDir * 900.f * dt;
         fireTimer -= dt;
-        if (hitJumper(fireX, fireY) || fireTimer <= 0 || fireX < 0 || fireX > worldW) fireActive = false;
+        if (fireTimer <= 0.f) fireActive = false;
+    }
+
+    for (std::size_t i = 0; i < playerFireShots.size();) {
+        Fireball& shot = playerFireShots[i];
+        shot.x += shot.direction * shot.speed * dt;
+        shot.lifetime -= dt;
+        const bool remove = shot.lifetime <= 0.f || shot.x < 0.f || shot.x > worldW ||
+                            hitJumper(shot.x, shot.y);
+        if (remove) playerFireShots.erase(playerFireShots.begin() +
+                                          static_cast<std::ptrdiff_t>(i));
+        else ++i;
     }
 
     if (flamethrowerActive) {
@@ -1506,19 +2294,43 @@ void Game::Impl::freePrisoner() {
     if (!prisonGuardAlive) return;
     prisonGuardAlive = false;
     prisonerFreed = true;
+    mythicShadesFreed[static_cast<std::size_t>(std::clamp(level - 1, 0, 9))] = true;
     audio.play(SoundEffect::Rescue);
+    rivalMessageSpeaker = "THE CHAINED SHADE";
+    rivalMessageTimer = 3.2f;
     if (ghostLifeTimer <= 0) {
+        rivalMessage = MythicDialogue::choose(
+            level, MythicDialogue::Speaker::SHADE,
+            MythicDialogue::Event::CHOICE,
+            static_cast<unsigned>(level + mythicRelicsRecovered)).data();
         ghostLifeTimer = GHOST_LIFE_DURATION;
         const Platform& prison = plats[prisonPlatformIndex];
         ghostX = prison.x + prison.w * 0.5f;
         ghostY = prison.y;
+    } else {
+        rivalMessage = MythicDialogue::choose(
+            level, MythicDialogue::Speaker::SHADE,
+            MythicDialogue::Event::ARRIVAL,
+            static_cast<unsigned>(level + mythicRelicsRecovered)).data();
     }
+    dispatchMythicScene(MythicScene::EventKind::CompanionReleased);
+    recordMythicBondEvent(MythicMemoryBond::Event::ShadeFreed);
+    recordMythicContractBeat(1);
 }
 
 void Game::Impl::announceRivalDefeat() {
     bonus += 900;
-    rivalMessage = "YOU BROKE ITS PATTERN";
+    rivalDefeatedThisLevel = true;
+    mythicWraithsDefeated[static_cast<std::size_t>(std::clamp(level - 1, 0, 9))] = true;
+    rivalMessage = MythicDialogue::choose(
+        level, MythicDialogue::Speaker::WRAITH,
+        MythicDialogue::Event::GATE,
+        static_cast<unsigned>(level + rivalEncounters)).data();
+    rivalMessageSpeaker = "THE PURSUER";
     rivalMessageTimer = 2.8f;
+    dispatchMythicScene(MythicScene::EventKind::BossTransition);
+    recordMythicBondEvent(MythicMemoryBond::Event::WraithDefeated);
+    recordMythicContractBeat(2);
 }
 
 void Game::Impl::setJumperSpawnPoint(Jumper& j) {

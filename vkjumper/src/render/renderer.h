@@ -12,6 +12,7 @@ struct android_app;
 #endif
 
 #include <memory>
+#include <string_view>
 
 inline constexpr float LOGICAL_WIDTH = 1366.f;
 inline constexpr float LOGICAL_HEIGHT = 768.f;
@@ -55,9 +56,18 @@ public:
     void setAmbientLighting(float daylight);
     void setPlayerLight(float x, float y, float strength);
     void setScreenTransform(float offsetX, float offsetY, float zoom, float rotation);
+    void setLocalRotation(float centerX, float centerY, float rotation);
+    void setLocalScale(float centerX, float centerY, float scaleX, float scaleY);
+    void setLocalShade(float shade);
+    void clearLocalRotation();
     void rect(float x, float y, float w, float h, Color c);
     void materialRect(float x, float y, float w, float h, Color color,
                       SurfaceMaterial material);
+    void glyphQuad(float x, float y, float w, float h,
+                   float u0, float v0, float u1, float v1, Color c);
+    void drawText(std::string_view text, float x, float y, float pixelSize,
+                  float maxWidth, float lineHeight, Color color);
+    float measureText(std::string_view text, float pixelSize) const;
     void cleanup();
 
 private:

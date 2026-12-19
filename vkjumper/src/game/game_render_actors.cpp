@@ -28,6 +28,30 @@ void Game::Impl::drawEnemyProjectile(Renderer& R, const EnemyProjectile& project
         R.rect(sx - 12, sy - 2, 24, 4, {0.55f, 0.94f, 1.f, 0.8f});
         R.rect(sx - 8, sy - 7, 15, 3, {0.82f, 1.f, 1.f, 0.95f});
         R.rect(sx - 6, sy + 4, 15, 3, {0.38f, 0.77f, 0.94f, 0.9f});
+    } else if (projectile.type == EnemyProjectileType::RUNE) {
+        const float speed = std::max(1.f, std::sqrt(projectile.vx * projectile.vx +
+                                                     projectile.vy * projectile.vy));
+        const float tailX = projectile.vx / speed;
+        const float tailY = -projectile.vy / speed;
+        const float flicker = 0.72f + 0.28f * std::sin(time * 17.f + projectile.x * 0.09f);
+        for (int i = 3; i >= 1; --i) {
+            const float trail = static_cast<float>(i) * 9.f;
+            const float size = 13.f - static_cast<float>(i) * 2.8f;
+            R.rect(sx + tailX * trail - size * 0.5f,
+                   sy + tailY * trail - size * 0.5f, size, size,
+                   {0.20f, 0.86f, 0.96f, 0.22f * flicker * (1.f - i * 0.2f)});
+        }
+        R.rect(sx - 11.f, sy - 11.f, 22.f, 22.f, {0.10f, 0.34f, 0.48f, 0.42f * flicker});
+        R.rect(sx - 8.f, sy - 8.f, 16.f, 16.f, {0.22f, 0.86f, 0.98f, 0.96f});
+        R.rect(sx - 5.f, sy - 5.f, 10.f, 10.f, {0.99f, 0.90f, 0.54f, 1.f});
+        R.rect(sx - 2.5f, sy - 2.5f, 5.f, 5.f, {1.f, 1.f, 0.94f, 1.f});
+        for (int i = 0; i < 4; ++i) {
+            const float angle = i * (0.5f * PI_F) + time * 5.f;
+            const float sparkX = sx + std::cos(angle) * 13.f;
+            const float sparkY = sy + std::sin(angle) * 13.f;
+            R.rect(sparkX - 2.f, sparkY - 2.f, 4.f, 4.f,
+                   {0.56f, 0.96f, 1.f, 0.85f * flicker});
+        }
     } else {
         const float flicker = 0.8f + 0.2f * std::sin(time * 30.f + projectile.x);
         R.rect(sx - 10, sy - 5, 20, 10, {0.92f, 0.14f, 0.03f, 0.9f});
@@ -251,11 +275,19 @@ void Game::Impl::drawRivalTarget(Renderer& R, const Jumper& j) const {
 
 void Game::Impl::drawRivalMessage(Renderer& R) const {
     const float alpha = std::min(1.f, rivalMessageTimer);
-    const float x = W * 0.5f - 310.f, y = 105.f;
-    R.rect(x, y, 620.f, 72.f, {0.035f, 0.015f, 0.09f, 0.9f * alpha});
-    R.rect(x, y, 5.f, 72.f, {0.92f, 0.18f, 0.42f, alpha});
-    drawPrologueText(R, "THE PURSUER", x + 24.f, y + 11.f, 1.5f, 572.f, 20.f,
-                     {1.f, 0.55f, 0.7f, alpha});
+    const std::string_view speaker = rivalMessageSpeaker;
+    const bool benevolentVoice = speaker == "THE GOD OF THE WAY" ||
+                                 speaker == "THE CHAINED SHADE";
+    const float x = W * 0.5f - 310.f, y = arrived ? 28.f : 105.f;
+    const Color panel = benevolentVoice ? Color{0.07f, 0.045f, 0.012f, 0.94f * alpha}
+                                        : Color{0.035f, 0.015f, 0.09f, 0.9f * alpha};
+    const Color accent = benevolentVoice ? Color{0.96f, 0.72f, 0.28f, alpha}
+                                         : Color{0.92f, 0.18f, 0.42f, alpha};
+    R.rect(x, y, 620.f, 72.f, panel);
+    R.rect(x, y, 5.f, 72.f, accent);
+    drawPrologueText(R, speaker, x + 24.f, y + 11.f, 1.5f, 572.f, 20.f,
+                     benevolentVoice ? Color{1.f, 0.83f, 0.42f, alpha}
+                                     : Color{1.f, 0.55f, 0.7f, alpha});
     drawPrologueText(R, rivalMessage, x + 24.f, y + 39.f, 1.7f, 572.f, 22.f,
                      {0.9f, 0.93f, 1.f, alpha});
 }
@@ -314,16 +346,30 @@ void Game::Impl::drawJumper(Renderer& R, const Jumper& j) {
     if (sx > W + 40 || sx < -80 || sy > H + 60 || sy < -80) return;
     float alpha = (j.delay > 0) ? (0.35f + 0.25f * std::sin(time * 10.f)) : 1.f;
     if (j.guardian) {
-        R.materialQuad(sx, sy, a.w, a.h,
-                       {0.92f, 0.48f, 0.16f, alpha},
-                       {0.48f, 0.18f, 0.12f, alpha},
-                       SurfaceMaterial::CreatureHide);
-        R.rect(sx - 2, sy - 5, a.w + 4, 8, {0.92f, 0.78f, 0.30f, alpha});
+        // The prison guardian is a gate warden from the underworld, not a
+        // generic jumper: its broken halo marks the weak point before combat.
+        const float haloPulse = 0.72f + 0.28f * std::sin(worldTime * 3.2f + j.seed);
         const float gaze = std::clamp((pl.x - a.x) / 100.f, -1.f, 1.f);
+        R.rect(sx - 7.f, sy - 17.f, a.w + 14.f, 3.f,
+               {0.95f, 0.59f, 0.19f, 0.44f * haloPulse});
+        R.rect(sx - 7.f, sy - 23.f, 3.f, 9.f, {0.95f, 0.59f, 0.19f, 0.82f});
+        R.rect(sx + a.w + 4.f, sy - 23.f, 3.f, 9.f, {0.95f, 0.59f, 0.19f, 0.82f});
+        R.materialQuad(sx, sy, a.w, a.h,
+                       {0.72f, 0.31f, 0.17f, alpha},
+                       {0.24f, 0.075f, 0.12f, alpha},
+                       SurfaceMaterial::CreatureHide);
+        R.rect(sx - 2.f, sy - 5.f, a.w + 4.f, 8.f, {0.72f, 0.47f, 0.22f, alpha});
+        // Cracked bronze breastplate and its ember sigil remain readable at
+        // the game's small sprite scale.
+        R.rect(sx + 4.f, sy + 24.f, a.w - 8.f, 7.f, {0.43f, 0.25f, 0.15f, alpha});
+        R.rect(sx + a.w * 0.5f - 3.f, sy + 25.f, 6.f, 5.f,
+               {1.f, 0.64f, 0.18f, alpha * haloPulse});
         R.rect(sx + 5, sy + 10, 7, 7, {1, 1, 1, alpha});
         R.rect(sx + a.w - 12, sy + 10, 7, 7, {1, 1, 1, alpha});
         R.rect(sx + 7.f + gaze * 1.5f, sy + 12, 3, 3, {0.1f, 0, 0, alpha});
         R.rect(sx + a.w - 10.f + gaze * 1.5f, sy + 12, 3, 3, {0.1f, 0, 0, alpha});
+        R.rect(sx + 2.f, sy + 39.f, 4.f, 8.f, {0.16f, 0.07f, 0.1f, alpha});
+        R.rect(sx + a.w - 6.f, sy + 39.f, 4.f, 8.f, {0.16f, 0.07f, 0.1f, alpha});
         return;
     }
     if (j.species == JumperSpecies::BEE) {
@@ -557,13 +603,141 @@ void Game::Impl::drawPlayer(Renderer& R) {
         bodyTop = sy + pl.h * 0.42f;
         bodyHeight = pl.h * 0.52f;
     }
+    const PlayerRoster::Profile& pilgrim = PlayerRoster::get(selectedCharacter);
     const Color armorTop = pose == PlayerPose::DEAD
-        ? Color{0.20f, 0.25f, 0.34f, 0.9f} : Color{0.30f, 0.65f, 1.0f, 1.f};
+        ? Color{0.20f, 0.25f, 0.34f, 0.9f} : pilgrim.armorTop;
     const Color armorBottom = pose == PlayerPose::DEAD
-        ? Color{0.08f, 0.1f, 0.18f, 0.9f} : Color{0.10f, 0.30f, 0.80f, 1.f};
+        ? Color{0.08f, 0.1f, 0.18f, 0.9f} : pilgrim.armorBottom;
+    const bool tornadoActive = !pl.grounded && pl.vy < 0.f &&
+                               pose != PlayerPose::DEAD;
+    const float tornadoStrength = tornadoActive
+        ? std::clamp(-tornadoSpin / (TORNADO_SPIN_SPEED * 0.10f), 0.f, 1.f) *
+          (0.72f + 0.28f * std::clamp(-pl.vy / 900.f, 0.f, 1.f))
+        : 0.f;
+    auto drawTornadoRings = [&](bool frontSide) {
+        if (tornadoStrength <= 0.001f) return;
+        const float cx = sx + pl.w * 0.5f;
+        const float cy = sy + pl.h * 0.5f;
+        const float ringY[4] = {-0.52f, -0.20f, 0.10f, 0.40f};
+        const float ringRX[4] = {0.60f, 0.92f, 0.86f, 0.62f};
+        const float ringRY[4] = {0.11f, 0.16f, 0.14f, 0.10f};
+        for (int i = 0; i < 4; ++i) {
+            const float base = -tornadoSpin * 1.3f + i * 1.17f;
+            for (int k = 0; k < 3; ++k) {
+                const float a = base + k * (2.f * PI_F / 3.f) + i * 0.55f;
+                const float ca = std::cos(a), sa = std::sin(a);
+                if ((sa >= 0.f) != frontSide) continue;
+                const float rx = pl.w * ringRX[i];
+                const float ry = pl.h * ringRY[i];
+                const float x = cx + ca * rx;
+                const float y = cy + pl.h * ringY[i] + sa * ry;
+                const float tangent = std::atan2(ca * ry, -sa * rx);
+                const float depth = 0.55f + 0.45f * (0.5f + 0.5f * sa);
+                const float len = (0.42f + 0.14f * std::sin(a * 2.f + i)) * pl.w;
+                const float thick = 2.2f;
+                R.setLocalRotation(x, y, tangent);
+                R.rect(x - len * 0.62f, y - thick, len * 1.24f, thick * 2.f,
+                       {0.48f, 0.82f, 1.f, 0.20f * depth * tornadoStrength});
+                R.rect(x - len * 0.5f, y - thick * 0.5f, len, thick,
+                       {0.84f, 0.97f, 1.f, 0.72f * depth * tornadoStrength});
+                R.rect(x - len * 0.16f, y - thick * 0.3f, len * 0.32f, thick * 0.6f,
+                       {1.f, 1.f, 1.f, 0.85f * depth * tornadoStrength});
+                R.clearLocalRotation();
+            }
+        }
+        // Helical wind ribbons forming the tapered funnel.
+        const float funnelTop = cy - pl.h * 0.78f;
+        const float funnelH = pl.h * 1.42f;
+        auto funnelPoint = [&](float t, int ribbon, float& x, float& y,
+                               float& side) {
+            const float rx = pl.w * (1.02f - 0.62f * t);
+            const float ry = pl.h * (0.17f - 0.10f * t);
+            const float a = -tornadoSpin * 1.35f + ribbon * (2.f * PI_F / 3.f)
+                          + t * 2.f * PI_F * 1.75f;
+            x = cx + std::cos(a) * rx;
+            y = funnelTop + funnelH * t + std::sin(a) * ry;
+            side = std::sin(a);
+        };
+        constexpr int SEG = 12;
+        for (int ribbon = 0; ribbon < 3; ++ribbon) {
+            for (int seg = 0; seg < SEG; ++seg) {
+                const float t0 = static_cast<float>(seg) / SEG;
+                const float t1 = static_cast<float>(seg + 1) / SEG;
+                float x0, y0, x1, y1, side0, side1;
+                funnelPoint(t0, ribbon, x0, y0, side0);
+                funnelPoint(t1, ribbon, x1, y1, side1);
+                const float side = (side0 + side1) * 0.5f;
+                if ((side >= 0.f) != frontSide) continue;
+                const float mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f;
+                const float len = std::hypot(x1 - x0, y1 - y0) + 1.5f;
+                const float angle = std::atan2(y1 - y0, x1 - x0);
+                const float depth = 0.58f + 0.42f * (0.5f + 0.5f * side);
+                const float taper = 0.45f +
+                    0.55f * std::sin((t0 + t1) * 0.5f * PI_F);
+                R.setLocalRotation(mx, my, angle);
+                R.rect(mx - len * 0.55f, my - 2.f, len * 1.1f, 4.f,
+                       {0.46f, 0.80f, 1.f, 0.16f * depth * taper * tornadoStrength});
+                R.rect(mx - len * 0.5f, my - 1.f, len, 2.f,
+                       {0.82f, 0.96f, 1.f, 0.58f * depth * taper * tornadoStrength});
+                R.clearLocalRotation();
+            }
+        }
+    };
+    drawTornadoRings(false);
+    bool yawSpinning = false;
+    float yawCos = 1.f, yawSin = 0.f, yawScale = 1.f;
+    if (!pl.grounded && pose != PlayerPose::DEAD) {
+        float rotation = 0.f;
+        if (airRollTimer > 0.f) {
+            // Original takeoff/elevation spin.
+            const float progress = std::clamp(
+                1.f - airRollTimer / AIRBORNE_ROLL_DURATION, 0.f, 1.f);
+            const float eased = progress * progress * (3.f - 2.f * progress);
+            rotation = 2.f * PI_F * eased;
+        }
+        const float centerX = sx + pl.w * 0.5f;
+        const float centerY = sy + pl.h * 0.5f;
+        if (std::fabs(rotation) > 0.0001f)
+            R.setLocalRotation(centerX, centerY, rotation);
+        if (pl.vy < 0.f) {
+            // Pirouette: spin around the vertical axis like a ballet dancer.
+            yawSpinning = true;
+            yawCos = std::cos(tornadoSpin);
+            yawSin = std::sin(tornadoSpin);
+            yawScale = (yawCos >= 0.f ? 1.f : -1.f) *
+                       std::max(std::fabs(yawCos), 0.06f);
+            R.setLocalScale(centerX, centerY, yawScale, 1.f);
+            // Shade the turn (darker edge-on and from behind) so the flat
+            // sprite reads as a lit 3D figure instead of a squashed card.
+            const float shade = (0.68f + 0.32f * std::fabs(yawCos)) *
+                                (yawCos < 0.f ? 0.84f : 1.f);
+            R.setLocalShade(shade);
+            // Depth slab: constant screen thickness behind the body so the
+            // silhouette keeps volume when the front/back face goes edge-on.
+            const float invScale = 1.f / std::fabs(yawScale);
+            const float thickness = pl.w * 0.34f;
+            const float slabW = thickness * invScale;
+            const float slabX = centerX - slabW * 0.5f;
+            const float slabTop = bodyTop - 2.f;
+            const float slabH = bodyHeight + 4.f;
+            R.rect(slabX, slabTop, slabW, slabH, {0.05f, 0.09f, 0.18f, 1.f});
+            const float rimW = 2.4f * invScale;
+            const bool rimOnRight = yawSin >= 0.f;
+            const float rimX = rimOnRight
+                ? centerX + slabW * 0.5f - rimW
+                : centerX - slabW * 0.5f;
+            R.rect(rimX, slabTop + 2.f, rimW, slabH - 4.f,
+                   {0.36f, 0.64f, 1.f, 1.f});
+        }
+    }
     R.materialQuad(bodyX, bodyTop, bodyWidth, bodyHeight,
                    armorTop, armorBottom, SurfaceMaterial::PlayerArmor);
-    R.rect(bodyX + 3, bodyTop - 4.f, bodyWidth - 6.f, 6.f, {1.0f, 0.78f, 0.2f, 1});
+    if (yawSpinning) {
+        const float bandX = bodyX + bodyWidth * (0.5f + 0.34f * yawSin) - 3.f;
+        R.rect(bandX, bodyTop + 3.f, 6.f, bodyHeight - 8.f,
+               {1.f, 1.f, 1.f, 0.13f});
+    }
+    R.rect(bodyX + 3, bodyTop - 4.f, bodyWidth - 6.f, 6.f, pilgrim.trim);
     const float armSwing = pose == PlayerPose::RUN ? std::sin(time * 14.f) * 4.f :
                            pose == PlayerPose::RISING ? -4.f :
                            pose == PlayerPose::FALLING ? 4.f : 0.f;
@@ -604,7 +778,22 @@ void Game::Impl::drawPlayer(Renderer& R) {
     const float leftFootX = bodyX + bodyWidth * 0.28f + leftFootOffset;
     const float rightFootX = bodyX + bodyWidth * 0.72f + rightFootOffset;
     const Color bootColor{0.12f, 0.18f, 0.32f, 1.f};
-    const Color soleColor{0.92f, 0.68f, 0.22f, 1.f};
+    const Color soleColor = pilgrim.trim;
+    if (doubleJumpThrustTimer > 0.f && !pl.grounded && pose != PlayerPose::DEAD) {
+        const float pulse = 0.82f + 0.18f * std::sin(time * 47.f);
+        const float fade = std::clamp(doubleJumpThrustTimer / 0.34f, 0.f, 1.f);
+        const float plumeLength = (14.f + 18.f * pulse) * fade;
+        for (float nozzleX : {leftFootX, rightFootX}) {
+            R.rect(nozzleX - 4.f, footBaseY - 1.f, 8.f, plumeLength,
+                   {1.f, 0.25f, 0.035f, 0.76f * fade});
+            R.rect(nozzleX - 2.f, footBaseY, 4.f, plumeLength * 0.74f,
+                   {1.f, 0.78f, 0.19f, 0.93f * fade});
+            R.rect(nozzleX - 1.f, footBaseY + 1.f, 2.f, plumeLength * 0.42f,
+                   {0.83f, 0.96f, 1.f, 0.96f * fade});
+            R.rect(nozzleX - 3.f, footBaseY - 2.f, 6.f, 2.f,
+                   {0.38f, 0.81f, 1.f, 0.9f * fade});
+        }
+    }
     R.materialRect(leftFootX - 2.f, footBaseY - 9.f - leftFootLift,
                    4.f, 8.f, {0.17f, 0.42f, 0.8f, 1.f}, SurfaceMaterial::Metal);
     R.materialRect(rightFootX - 2.f, footBaseY - 9.f - rightFootLift,
@@ -621,6 +810,12 @@ void Game::Impl::drawPlayer(Renderer& R) {
     if (pose == PlayerPose::DEAD) {
         R.rect(bodyX + ex, bodyTop + 8.f, 7.f, 2.f, {1.f, 0.36f, 0.34f, 1.f});
         R.rect(bodyX + ex, bodyTop + 12.f, 7.f, 2.f, {1.f, 0.36f, 0.34f, 1.f});
+    } else if (yawSpinning && yawCos < 0.f) {
+        // Back of the helmet while the turn faces away from the camera.
+        R.rect(bodyX + 6.f, bodyTop + 6.f, bodyWidth - 12.f, 12.f,
+               {0.06f, 0.10f, 0.20f, 1.f});
+        R.rect(bodyX + 9.f, bodyTop + 9.f, bodyWidth - 18.f, 2.5f,
+               {0.36f, 0.62f, 1.f, 1.f});
     } else {
         R.rect(bodyX + ex, bodyTop + 8.f, 8.f, 8.f, {1.f, 1.f, 1.f, 1.f});
         R.rect(bodyX + ex + (faceDir > 0 ? 3.f : 1.f), bodyTop + 10.f,
@@ -730,6 +925,29 @@ void Game::Impl::drawPlayer(Renderer& R) {
                {0.44f, 0.54f, 0.69f, 1.f});
         R.rect(gripX + 5.f, gripY - 5.f, 3.f, 10.f,
                {0.66f, 0.75f, 0.88f, 1.f});
+    }
+    R.clearLocalRotation();
+
+    if (tornadoStrength > 0.001f) {
+        drawTornadoRings(true);
+        const float cx = sx + pl.w * 0.5f;
+        const float cy = sy + pl.h * 0.5f;
+        // Dust motes and debris caught in the outer swirl.
+        for (int i = 0; i < 10; ++i) {
+            const float a = -tornadoSpin * 1.7f + i * 0.73f;
+            const float rx = pl.w * (0.95f + (i % 3) * 0.18f);
+            const float ry = pl.h * (0.09f + (i % 2) * 0.05f);
+            const float x = cx + std::cos(a) * rx;
+            const float y = cy + pl.h * (-0.62f + (i / 2) * 0.24f)
+                              + std::sin(a) * ry;
+            const float size = 1.8f + (i % 3) * 0.7f;
+            const float twinkle = 0.55f + 0.45f * std::sin(time * 17.f + i * 2.1f);
+            const bool golden = (i % 4 == 1);
+            const Color c = golden
+                ? Color{1.f, 0.86f, 0.46f, 0.72f * twinkle * tornadoStrength}
+                : Color{0.78f, 0.95f, 1.f, 0.60f * twinkle * tornadoStrength};
+            R.rect(x - size * 0.5f, y - size * 0.5f, size, size, c);
+        }
     }
 }
 

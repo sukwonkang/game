@@ -69,6 +69,8 @@ else()
     src/audio/audio.cpp
   )
   target_link_libraries(vkjumper PRIVATE Vulkan::Vulkan glfw OpenAL::OpenAL)
+  target_compile_definitions(vkjumper PRIVATE
+    VKJUMPER_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
 
   # ---- shader compilation (glslc or glslangValidator) ----
   find_program(GLSLC glslc)
@@ -95,6 +97,9 @@ else()
   # the executable looks for ./shaders/*.spv next to itself
   add_custom_command(TARGET vkjumper POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} $<TARGET_FILE_DIR:vkjumper>/shaders)
+  add_custom_command(TARGET vkjumper POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:vkjumper>/assets)
 endif()
 
 target_include_directories(vkjumper PRIVATE
@@ -103,4 +108,5 @@ target_include_directories(vkjumper PRIVATE
   src/game
   src/render
   src/platform/android
+  third_party
 )

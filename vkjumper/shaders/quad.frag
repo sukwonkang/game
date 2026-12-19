@@ -11,6 +11,7 @@ layout(push_constant) uniform FrameState {
     float playerLightY;
     float playerLightStrength;
 } frame;
+layout(set = 0, binding = 0) uniform sampler2D fontAtlas;
 layout(location = 0) out vec4 outColor;
 
 float hash21(vec2 p) {
@@ -217,6 +218,14 @@ vec3 applyPlayerLight(vec3 color) {
 }
 
 void main() {
+    if (vEffect < -0.5) {
+        float coverage = texture(fontAtlas, vLocalUV).r;
+        float alpha = vColor.a * coverage;
+        if (alpha < 0.002) discard;
+        outColor = vec4(vColor.rgb, alpha);
+        return;
+    }
+
     if (frame.effectsEnabled < 0.5) {
         outColor = vec4(applyPlayerLight(vColor.rgb), vColor.a);
         return;

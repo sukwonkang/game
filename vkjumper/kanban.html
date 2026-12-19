@@ -1,0 +1,1895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VkJumper — Feature Delivery Kanban</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #07101d;
+    --bg-deep: #040a14;
+    --panel: rgba(15, 26, 44, 0.88);
+    --panel-solid: #101c30;
+    --card: #131f35;
+    --card-hover: #182844;
+    --border: rgba(132, 178, 224, 0.18);
+    --border-strong: rgba(132, 178, 224, 0.34);
+    --text: #eaf2ff;
+    --text-soft: #b7c7dc;
+    --muted: #8296b0;
+    --cyan: #4fd1e8;
+    --cyan-soft: rgba(79, 209, 232, 0.14);
+    --green: #43d9a3;
+    --green-soft: rgba(67, 217, 163, 0.14);
+    --gold: #ffc857;
+    --gold-soft: rgba(255, 200, 87, 0.14);
+    --coral: #ff776d;
+    --coral-soft: rgba(255, 119, 109, 0.14);
+    --violet: #b39dff;
+    --violet-soft: rgba(179, 157, 255, 0.14);
+    --blue: #6fb6ff;
+    --radius-lg: 18px;
+    --radius-md: 14px;
+    --radius-sm: 10px;
+    --shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+    --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; padding: 0; }
+
+  body {
+    min-height: 100vh;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.45;
+    background:
+      radial-gradient(circle at 15% -10%, rgba(79, 209, 232, 0.15), transparent 34rem),
+      radial-gradient(circle at 88% 0%, rgba(179, 157, 255, 0.11), transparent 30rem),
+      linear-gradient(180deg, #081221 0%, var(--bg-deep) 100%);
+    background-attachment: fixed;
+  }
+
+  button, input, select { font: inherit; color: inherit; }
+
+  button { cursor: pointer; }
+
+  :focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: 2px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .shell {
+    width: min(1560px, 100%);
+    margin: 0 auto;
+    padding: 26px clamp(14px, 2.4vw, 32px) 40px;
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .logo {
+    width: 50px;
+    height: 50px;
+    flex: 0 0 auto;
+    border-radius: 15px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(145deg, rgba(79, 209, 232, 0.24), rgba(179, 157, 255, 0.16));
+    border: 1px solid rgba(79, 209, 232, 0.42);
+    box-shadow: 0 0 0 5px rgba(79, 209, 232, 0.06), 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+
+  .logo svg { width: 30px; height: 30px; display: block; }
+
+  .eyebrow {
+    margin: 0 0 3px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--cyan);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(24px, 3vw, 34px);
+    line-height: 1.1;
+    letter-spacing: -0.025em;
+    font-weight: 800;
+  }
+
+  .subtitle {
+    margin: 9px 0 0;
+    color: var(--text-soft);
+    max-width: 74ch;
+    font-size: 13.5px;
+  }
+
+  .snapshot {
+    text-align: right;
+    padding: 11px 15px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: rgba(13, 24, 41, 0.7);
+    color: var(--text-soft);
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .snapshot strong { color: var(--text); font-weight: 650; }
+  .snapshot span { color: var(--muted); font-size: 11.5px; }
+
+  /* Summary */
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(240px, 1.55fr);
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .stat-card {
+    position: relative;
+    padding: 14px 16px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--panel);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+    overflow: hidden;
+  }
+
+  .stat-card::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 2px;
+    background: var(--accent, var(--cyan));
+    opacity: 0.85;
+  }
+
+  .stat-label {
+    margin: 0 0 6px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+  }
+
+  .stat-value {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    font-size: 27px;
+    line-height: 1;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+
+  .stat-value small {
+    color: var(--text-soft);
+    font-size: 12px;
+    font-weight: 550;
+    letter-spacing: 0;
+  }
+
+  .stat-note {
+    margin: 8px 0 0;
+    color: var(--text-soft);
+    font-size: 12px;
+  }
+
+  .stat-card.done { --accent: var(--green); }
+  .stat-card.progress { --accent: var(--cyan); }
+  .stat-card.upcoming { --accent: var(--gold); }
+  .stat-card.total { --accent: var(--violet); }
+
+  .stat-card.overall {
+    --accent: linear-gradient(90deg, var(--green), var(--cyan), var(--gold));
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .overall-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .overall-head .stat-value { font-size: 24px; }
+
+  .overall-head .pct { color: var(--cyan); font-size: 22px; font-weight: 800; }
+
+  .bar {
+    --pct: 0%;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(130, 170, 215, 0.16);
+    overflow: hidden;
+  }
+
+  .bar > span {
+    display: block;
+    height: 100%;
+    width: var(--pct);
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--cyan), #7ce7d2);
+    transition: width 240ms ease;
+  }
+
+  .stat-card.overall .bar { height: 10px; margin-top: 10px; }
+  .stat-card.overall .bar > span {
+    background: linear-gradient(90deg, var(--green), var(--cyan) 58%, var(--gold));
+  }
+
+  .overall-foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 7px;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+
+  /* Controls */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: rgba(12, 22, 39, 0.8);
+  }
+
+  .search-wrap {
+    position: relative;
+    flex: 1 1 220px;
+    min-width: 190px;
+  }
+
+  .search-wrap svg {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 15px;
+    height: 15px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+
+  .search-wrap input,
+  .control-select {
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(7, 16, 29, 0.75);
+    color: var(--text);
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+
+  .search-wrap input {
+    width: 100%;
+    padding: 0 12px 0 33px;
+  }
+
+  .search-wrap input::placeholder { color: #6f839c; }
+
+  .search-wrap input:hover,
+  .control-select:hover,
+  .search-wrap input:focus,
+  .control-select:focus {
+    border-color: rgba(79, 209, 232, 0.55);
+    background: rgba(9, 20, 36, 0.92);
+  }
+
+  .control-select {
+    padding: 0 30px 0 11px;
+    appearance: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 15px) 15px, calc(100% - 10px) 15px;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+  }
+
+  .area-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: 1 1 100%;
+    order: 5;
+    padding-top: 2px;
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    background: rgba(15, 28, 48, 0.72);
+    color: var(--text-soft);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+  }
+
+  .chip .chip-count {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    background: rgba(130, 170, 215, 0.12);
+    border-radius: 999px;
+    padding: 1px 6px;
+  }
+
+  .chip:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .chip[aria-pressed="true"] {
+    background: var(--cyan-soft);
+    border-color: rgba(79, 209, 232, 0.55);
+    color: #dffaff;
+  }
+
+  .chip[aria-pressed="true"] .chip-count {
+    color: var(--cyan);
+    background: rgba(79, 209, 232, 0.16);
+  }
+
+  .btn {
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(20, 34, 56, 0.85);
+    color: var(--text-soft);
+    font-size: 12.5px;
+    font-weight: 650;
+    transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+    background: rgba(27, 44, 72, 0.92);
+  }
+
+  .btn.subtle { background: transparent; }
+  .btn.accent {
+    border-color: rgba(79, 209, 232, 0.4);
+    background: rgba(79, 209, 232, 0.12);
+    color: #cdf6ff;
+  }
+  .btn.accent:hover { background: rgba(79, 209, 232, 0.2); }
+
+  .btn[hidden] { display: none; }
+
+  .board-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    min-height: 24px;
+    margin: 0 2px 10px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .board-meta strong { color: var(--text-soft); font-weight: 650; }
+
+  /* Board columns */
+  .board {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+
+  .column {
+    --col-accent: var(--cyan);
+    --col-soft: var(--cyan-soft);
+    min-width: 0;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(15, 27, 47, 0.86), rgba(9, 18, 32, 0.78));
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .column[data-status="done"] { --col-accent: var(--green); --col-soft: var(--green-soft); }
+  .column[data-status="progress"] { --col-accent: var(--cyan); --col-soft: var(--cyan-soft); }
+  .column[data-status="planned"] { --col-accent: var(--gold); --col-soft: var(--gold-soft); }
+  .column[data-status="backlog"] { --col-accent: var(--violet); --col-soft: var(--violet-soft); }
+
+  .column-header {
+    padding: 14px 14px 11px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(24, 42, 68, 0.55), transparent);
+    position: relative;
+  }
+
+  .column-header::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: var(--col-accent);
+    opacity: 0.9;
+  }
+
+  .column-title-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 8px;
+  }
+
+  .status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--col-accent);
+    box-shadow: 0 0 12px color-mix(in srgb, var(--col-accent) 65%, transparent);
+    flex: 0 0 auto;
+  }
+
+  .column-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 750;
+    letter-spacing: 0.01em;
+    flex: 1 1 auto;
+  }
+
+  .column-count {
+    min-width: 25px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 999px;
+    display: inline-grid;
+    place-items: center;
+    background: var(--col-soft);
+    border: 1px solid color-mix(in srgb, var(--col-accent) 32%, transparent);
+    color: var(--col-accent);
+    font-size: 11.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .column-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 11.5px;
+    margin-bottom: 7px;
+  }
+
+  .column-sub strong { color: var(--text-soft); font-weight: 650; }
+
+  .column-header .bar { height: 5px; }
+  .column-header .bar > span {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--col-accent) 72%, #0b1628), var(--col-accent));
+  }
+
+  .column-body {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: calc(100vh - 355px);
+    min-height: 170px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(130, 170, 215, 0.28) transparent;
+    transition: background 140ms ease, box-shadow 140ms ease;
+  }
+
+  .column-body::-webkit-scrollbar { width: 7px; }
+  .column-body::-webkit-scrollbar-thumb {
+    background: rgba(130, 170, 215, 0.24);
+    border-radius: 999px;
+  }
+
+  .column-body.drag-over {
+    background: color-mix(in srgb, var(--col-accent) 8%, transparent);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--col-accent) 45%, transparent);
+  }
+
+  .empty-state {
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-md);
+    padding: 22px 14px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  /* Cards */
+  .card {
+    --status-accent: var(--cyan);
+    position: relative;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: linear-gradient(160deg, var(--card), #101a2d);
+    padding: 12px 12px 11px 14px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+    cursor: grab;
+    transition: transform 140ms ease, border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  }
+
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 10px auto 10px 0;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--status-accent);
+    opacity: 0.85;
+  }
+
+  .column[data-status="done"] .card { --status-accent: var(--green); }
+  .column[data-status="progress"] .card { --status-accent: var(--cyan); }
+  .column[data-status="planned"] .card { --status-accent: var(--gold); }
+  .column[data-status="backlog"] .card { --status-accent: var(--violet); }
+
+  .card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    background: linear-gradient(160deg, var(--card-hover), #121e35);
+    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
+  }
+
+  .card.dragging {
+    opacity: 0.45;
+    cursor: grabbing;
+    transform: scale(0.985);
+  }
+
+  .card-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 7px;
+  }
+
+  .card-id {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    margin-right: auto;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 750;
+    line-height: 1.5;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+
+  .pill.points {
+    color: var(--text-soft);
+    border-color: var(--border);
+    background: rgba(130, 170, 215, 0.09);
+  }
+
+  .pill.p0 { color: #ffc4be; background: var(--coral-soft); border-color: rgba(255, 119, 109, 0.32); }
+  .pill.p1 { color: #ffe3a6; background: var(--gold-soft); border-color: rgba(255, 200, 87, 0.28); }
+  .pill.p2 { color: #c5e2ff; background: rgba(111, 182, 255, 0.13); border-color: rgba(111, 182, 255, 0.28); }
+  .pill.p3 { color: #c9c0e8; background: rgba(179, 157, 255, 0.11); border-color: rgba(179, 157, 255, 0.24); }
+
+  .card-title {
+    margin: 0 0 5px;
+    font-size: 13.5px;
+    line-height: 1.32;
+    font-weight: 730;
+    color: #f2f8ff;
+    letter-spacing: -0.005em;
+  }
+
+  .card-summary {
+    margin: 0 0 9px;
+    color: var(--text-soft);
+    font-size: 12.25px;
+    line-height: 1.48;
+  }
+
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+
+  .tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: #93a9c3;
+    background: rgba(130, 170, 215, 0.08);
+    border: 1px solid rgba(130, 170, 215, 0.12);
+    border-radius: 6px;
+    padding: 1.5px 6px;
+  }
+
+  .progress-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 5px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .progress-row strong {
+    color: var(--text-soft);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .card .bar { height: 5px; }
+
+  .card[data-progress="100"] .bar > span {
+    background: linear-gradient(90deg, #34c78f, var(--green));
+  }
+
+  .card-details {
+    margin-top: 9px;
+    border-top: 1px solid rgba(132, 178, 224, 0.11);
+    padding-top: 8px;
+  }
+
+  .card-details summary {
+    cursor: pointer;
+    list-style: none;
+    color: var(--muted);
+    font-size: 11.25px;
+    font-weight: 650;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-radius: 6px;
+  }
+
+  .card-details summary::-webkit-details-marker { display: none; }
+
+  .card-details summary::after {
+    content: "+";
+    font-size: 14px;
+    line-height: 1;
+    color: var(--muted);
+  }
+
+  .card-details[open] summary::after { content: "−"; }
+
+  .card-details summary:hover { color: var(--text-soft); }
+
+  .criteria {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 5px;
+  }
+
+  .criteria li {
+    display: flex;
+    gap: 7px;
+    align-items: flex-start;
+    color: var(--text-soft);
+    font-size: 11.5px;
+    line-height: 1.42;
+  }
+
+  .criteria li::before {
+    content: "○";
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.7;
+  }
+
+  .card[data-status="done"] .criteria li::before {
+    content: "✓";
+    color: var(--green);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(132, 178, 224, 0.1);
+  }
+
+  .area-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .status-select {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(7, 16, 29, 0.72);
+    color: var(--text-soft);
+    border-radius: 7px;
+    font-size: 11px;
+    font-weight: 650;
+    padding: 3px 21px 3px 7px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 11px) 9px, calc(100% - 7px) 9px;
+    background-size: 4px 4px, 4px 4px;
+    background-repeat: no-repeat;
+    cursor: pointer;
+  }
+
+  .status-select:hover { border-color: var(--border-strong); color: var(--text); }
+  .status-select option { background: #101c30; color: var(--text); }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translate(-50%, 18px);
+    opacity: 0;
+    pointer-events: none;
+    padding: 10px 16px;
+    border-radius: 11px;
+    border: 1px solid rgba(79, 209, 232, 0.38);
+    background: rgba(12, 26, 44, 0.96);
+    color: #def9ff;
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.4);
+    transition: opacity 180ms ease, transform 180ms ease;
+    z-index: 50;
+    max-width: min(90vw, 460px);
+    text-align: center;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .footer-note {
+    margin: 22px 2px 0;
+    color: #6f839c;
+    font-size: 11.5px;
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .footer-note kbd {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 5px;
+    background: rgba(130, 170, 215, 0.08);
+    color: var(--text-soft);
+  }
+
+  @media (max-width: 1180px) {
+    .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat-card.overall { grid-column: span 2; }
+    .board {
+      grid-template-columns: repeat(4, minmax(280px, 1fr));
+      overflow-x: auto;
+      padding-bottom: 8px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(130, 170, 215, 0.28) transparent;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .shell { padding: 18px 12px 30px; }
+    .snapshot { text-align: left; white-space: normal; }
+    .summary { grid-template-columns: 1fr; }
+    .stat-card.overall { grid-column: auto; }
+    .board { grid-template-columns: 1fr; overflow-x: visible; }
+    .column-body { max-height: none; overflow: visible; }
+    .controls { align-items: stretch; }
+    .search-wrap { flex-basis: 100%; }
+    .control-select, .btn { flex: 1 1 auto; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+
+  @media print {
+    body { background: #fff; color: #111; }
+    .controls, .snapshot, .footer-note, .toast, .status-select { display: none !important; }
+    .board { display: block; }
+    .column { break-inside: avoid; margin-bottom: 14px; border-color: #bbb; background: #fff; box-shadow: none; }
+    .column-body { max-height: none; overflow: visible; }
+    .card { background: #fff; border-color: #ccc; box-shadow: none; break-inside: avoid; }
+    .card-title, .card-summary, .criteria li, .progress-row strong { color: #111; }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div>
+      <div class="brand-row">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M5 24.5h22" stroke="#4fd1e8" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M8 20.5h16" stroke="#b39dff" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M11 16.5h10" stroke="#ffc857" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M16 4.5l3.2 5.2H12.8L16 4.5z" fill="#4fd1e8"/>
+            <circle cx="16" cy="13.2" r="1.7" fill="#ffc857"/>
+          </svg>
+        </div>
+        <div>
+          <p class="eyebrow">VkJumper · Living Platforms</p>
+          <h1>Feature Delivery Kanban</h1>
+        </div>
+      </div>
+      <p class="subtitle">
+        Story-level tracking for the enemy-contact rework, platform action expansion, progression systems, and
+        polish work. Cards carry delivery status, progress, priority, and acceptance criteria.
+      </p>
+    </div>
+    <div class="snapshot" aria-label="Snapshot metadata">
+      <strong>Snapshot</strong> · 19 Dec 2026<br>
+      <span id="snapshotCount">29 stories · offline single-file board</span>
+    </div>
+  </header>
+
+  <section class="summary" id="summary" aria-label="Delivery summary"></section>
+
+  <section class="controls" aria-label="Board filters and actions">
+    <div class="search-wrap">
+      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle cx="8.7" cy="8.7" r="5.4" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M12.8 12.8l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+      <label class="sr-only" for="search">Search stories</label>
+      <input id="search" type="search" placeholder="Search title, ID, description, or tag…" autocomplete="off">
+    </div>
+    <label class="sr-only" for="priorityFilter">Filter by priority</label>
+    <select id="priorityFilter" class="control-select" aria-label="Filter by priority">
+      <option value="all">All priorities</option>
+      <option value="P0">P0 · Critical</option>
+      <option value="P1">P1 · High</option>
+      <option value="P2">P2 · Medium</option>
+      <option value="P3">P3 · Low</option>
+    </select>
+    <label class="sr-only" for="sortBy">Sort cards</label>
+    <select id="sortBy" class="control-select" aria-label="Sort cards">
+      <option value="order">Board order</option>
+      <option value="priority">Priority: high to low</option>
+      <option value="progress">Progress: low to high</option>
+    </select>
+    <button type="button" id="clearFilters" class="btn subtle" hidden>Clear filters</button>
+    <button type="button" id="resetBoard" class="btn" title="Restore statuses and progress to the snapshot">Reset board</button>
+    <div class="area-chips" id="areaChips" role="group" aria-label="Filter by area"></div>
+  </section>
+
+  <p class="board-meta" id="boardMeta" aria-live="polite"></p>
+
+  <section class="board" id="board" aria-label="Kanban board"></section>
+
+  <footer class="footer-note">
+    <span>Drag a card onto another column or use its status menu to move it; changes stay in this browser via localStorage.</span>
+    <span><kbd>Reset board</kbd> restores the 19 Dec 2026 delivery snapshot.</span>
+  </footer>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "vkjumper-kanban-v1";
+
+  const STATUS_META = [
+    { id: "done",     label: "Done",           note: "Shipped and verified" },
+    { id: "progress", label: "In Development", note: "Actively being built or validated" },
+    { id: "planned",  label: "Planned",        note: "Scheduled, not started" },
+    { id: "backlog",  label: "Backlog",        note: "Candidate ideas and follow-ups" }
+  ];
+
+  const AREA_ORDER = ["Combat", "Platform Actions", "Progression", "World & Audio", "Traversal", "Tooling"];
+
+  const PRIORITY_RANK = { P0: 0, P1: 1, P2: 2, P3: 3 };
+
+  const STORIES = [
+    // ── Done ────────────────────────────────────────────────────────────────
+    {
+      id: "VKJ-101",
+      title: "Enemy contact: gap-safe capped push",
+      area: "Combat",
+      status: "done",
+      progress: 100,
+      points: 8,
+      priority: "P0",
+      summary: "Replaced overlap shoves with a touching-edge resolver: advancing enemies pin at the player's side and displace them at 26 units/s max, with vertical separation for jump-ins, no launch or steering penalty, and one latched soft contact cue.",
+      criteria: [
+        "Advancing enemies stop at the touching edge and never overlap the player",
+        "Player displacement is capped at 26 units/s with no knockback or control loss",
+        "Rising into an enemy from below separates vertically and preserves stomps",
+        "Contact cue latches once per contact and resets on newGame/loadLevel"
+      ],
+      tags: ["collision", "enemy-contact", "capped-push"]
+    },
+    {
+      id: "VKJ-102",
+      title: "FLOW meter & Surge reward loop",
+      area: "Progression",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P1",
+      summary: "Running and airborne speed fill the FLOW meter, kills add a burst, and idling drains it. At full, a 6-second FLOW SURGE multiplies kill score by 1.5, pays +150, turns the HUD meter gold, then settles flow to 35.",
+      criteria: [
+        "Movement fills FLOW; standing still drains it; kills burst it upward",
+        "Full meter triggers a 6-second surge with 1.5× kill score and +150 bonus",
+        "HUD meter shows charge and gold surge state clearly",
+        "Surge ends cleanly by dropping flow to 35"
+      ],
+      tags: ["flow", "hud", "scoring"]
+    },
+    {
+      id: "VKJ-103",
+      title: "ADRENALINE low-health comeback buff",
+      area: "Progression",
+      status: "done",
+      progress: 100,
+      points: 3,
+      priority: "P1",
+      summary: "At 35% health or less, ADRENALINE multiplies kill score by 1.25 and fills FLOW 30% faster, announced by a pulsing red prompt under the health bar.",
+      criteria: [
+        "Activates only while alive and at or below 35% max health",
+        "Kill score ×1.25 and FLOW gain ×1.3 while active",
+        "HUD shows a pulsing red under-health prompt"
+      ],
+      tags: ["adrenaline", "hud", "scoring"]
+    },
+    {
+      id: "VKJ-104",
+      title: "Persistent personal bests & live pace delta",
+      area: "Progression",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P1",
+      summary: "Best score and time persist per level in vkjumper.cfg. The HUD shows a live pace line against the best time, and results flag new best score and/or new best time with separate banners.",
+      criteria: [
+        "Best score and time are saved per level in vkjumper.cfg",
+        "HUD pace line shows green lead or red deficit once a best exists",
+        "Results card shows saved bests and calls out new best score/time",
+        "Existing user config values remain untouched until a new best is earned"
+      ],
+      tags: ["persistence", "bests", "results"]
+    },
+    {
+      id: "VKJ-108",
+      title: "FAN updraft platform action",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P0",
+      summary: "A spinning brass fan charges and blows a timed updraft column. The lift keeps the player planted on the slab while wind ramps, lifts at up to 390 speed, centers them gently, and hands off to gravity naturally—even on a rising slab.",
+      criteria: [
+        "Fan telegraphs charge before the updraft activates",
+        "Updraft lifts the player up to a 390 speed cap with gentle centering",
+        "Rising platforms cannot strand the player beneath the slab during lift",
+        "Distinct rotor visuals and FanUpdraft sound cue are wired"
+      ],
+      tags: ["action-fan", "updraft", "platform-action"]
+    },
+    {
+      id: "VKJ-109",
+      title: "SPIKES pop-up trap action",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P0",
+      summary: "A hidden spike strip telegraphs with a warning glow, then thrusts up for contact damage and a small pop before retracting on a 3.6-second cycle.",
+      criteria: [
+        "Warning phase precedes the pop-up with readable timing",
+        "Extended spikes deal contact damage and pop the player upward",
+        "Cooldown prevents multi-hit stacking within one extension",
+        "SpikeTrap sound cue and warning/extend visuals are wired"
+      ],
+      tags: ["action-spikes", "trap", "platform-action"]
+    },
+    {
+      id: "VKJ-110",
+      title: "CRUSHER ceiling piston action",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P1",
+      summary: "A ceiling-mounted crusher charges, slams a heavy piston down with a shockwave burst, damages and knocks the player, then retracts on a 4.2-second cycle.",
+      criteria: [
+        "Charge glow telegraphs the slam before the piston drops",
+        "Slam damages and displaces the player with a short cooldown",
+        "Impact burst and CrusherSlam cue fire when on screen",
+        "Piston retracts smoothly and resets its cycle"
+      ],
+      tags: ["action-crusher", "piston", "platform-action"]
+    },
+    {
+      id: "VKJ-111",
+      title: "ORBITER rune orb action",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 3,
+      priority: "P1",
+      summary: "A rune orb orbits in an ellipse above its slab, brushing the player back and dealing contact damage on a 0.85-second cooldown.",
+      criteria: [
+        "Orb follows a readable elliptical orbit above the platform",
+        "Contact applies light damage and a small push on cooldown",
+        "Orbit visuals are distinct from turret and sweeper hazards"
+      ],
+      tags: ["action-orbiter", "rune-orb", "platform-action"]
+    },
+    {
+      id: "VKJ-112",
+      title: "Seven-action distribution & intro coverage",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P0",
+      summary: "maybeAssignPlatformAction spreads all seven action types with weighted odds, ensureIntroPlatformActions stages every type on the opening route, and action platforms exclude buildings, chests, gems, power-ups, and patrols.",
+      criteria: [
+        "All seven action kinds can be assigned to normal platforms",
+        "Opening route requests each action type for early introduction",
+        "Action platforms never carry buildings, chests, gems, power-ups, or patrols",
+        "Counts verified live at level start with every type present"
+      ],
+      tags: ["assignment", "intro-route", "platform-action"]
+    },
+    {
+      id: "VKJ-113",
+      title: "Action visuals & sound suite",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P1",
+      summary: "All seven actions have dedicated silhouette and telegraph rendering plus sound hooks. FanUpdraft, SpikeTrap, and CrusherSlam were added to the SoundEffect enum and SOUND_SPECS; the build succeeds cleanly. Device playback is tracked in VKJ-202.",
+      criteria: [
+        "Each action has a distinct readable idle/charge/active visual",
+        "New action cues exist in SoundEffect and SOUND_SPECS",
+        "Project builds without warnings or errors"
+      ],
+      tags: ["rendering", "sfx", "telegraphs"]
+    },
+    {
+      id: "VKJ-105",
+      title: "SWEEPER oscillating blade action",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 3,
+      priority: "P1",
+      summary: "A bronze-rail sweeper blade oscillates across its slab, knocking the player back with a 310/240 impulse and dealing contact damage on a short cooldown.",
+      criteria: [
+        "Blade sweeps across the slab on a readable oscillating path",
+        "Contact knocks the player back and applies damage on cooldown",
+        "Rail, blade, and impact burst visuals read clearly in all themes"
+      ],
+      tags: ["action-sweeper", "blade", "platform-action"]
+    },
+    {
+      id: "VKJ-106",
+      title: "TURRET rune sentry action",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 3,
+      priority: "P1",
+      summary: "An edge-mounted rune turret tracks nearby players with a dotted warning ray and locking reticle, charges for 0.68s, then fires a 300-speed rune bolt on a 2.25s cooldown.",
+      criteria: [
+        "Turret acquires targets in range with a dotted ray and reticle",
+        "0.68s charge telegraph precedes each rune bolt",
+        "Bolts travel at 300 speed and respect target-loss cancellation"
+      ],
+      tags: ["action-turret", "projectile", "platform-action"]
+    },
+    {
+      id: "VKJ-107",
+      title: "GEYSER launch vent action",
+      area: "Platform Actions",
+      status: "done",
+      progress: 100,
+      points: 3,
+      priority: "P1",
+      summary: "A centered geyser vent charges with rising motes, then erupts into a column that launches the player to 1140 upward speed with burst FX and a Geyser cue.",
+      criteria: [
+        "Vent charges visibly before eruption",
+        "Eruption column launches the player upward without repeat triggering",
+        "Burst particles and Geyser cue fire on launch"
+      ],
+      tags: ["action-geyser", "launch", "platform-action"]
+    },
+    {
+      id: "VKJ-114",
+      title: "Living mythic-ruin platform overhaul",
+      area: "World & Audio",
+      status: "done",
+      progress: 100,
+      points: 8,
+      priority: "P1",
+      summary: "Every platform reads as a living mythic ruin with biome-matched understructures, readable silhouettes for special types, idle motion, landing dust, edge pulses, and biome-tinted impact particles across six world themes.",
+      criteria: [
+        "Platforms carry biome-specific architecture and idle life in all six themes",
+        "Special platform types keep distinct readable silhouettes",
+        "Landing, movement, springs, checkpoints, and teleports emit appropriate particles",
+        "Building platforms reserve open landing space for gameplay"
+      ],
+      tags: ["art", "biomes", "platforms"]
+    },
+    {
+      id: "VKJ-115",
+      title: "Kill combo chain & score multipliers",
+      area: "Combat",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P1",
+      summary: "Kills within a three-second window chain combos, awarding base points × combo × score multiplier with ×N popups, rotating mythic frames, brighter rays, and escalating colors from ×3 upward.",
+      criteria: [
+        "Kill chain increments within the 3-second window and resets after it lapses",
+        "Score applies combo and FLOW/ADRENALINE multipliers together",
+        "Popups show ×N and points; ×3+ adds rotating frames and stronger effects"
+      ],
+      tags: ["combos", "scoring", "popups"]
+    },
+    {
+      id: "VKJ-116",
+      title: "Single-use teleport pad pair",
+      area: "Traversal",
+      status: "done",
+      progress: 100,
+      points: 5,
+      priority: "P1",
+      summary: "Levels 4–10 place exactly one single-use teleport source/destination pair on clean normal platforms. Warping spends both pads, flashes them white, and fires cyan spark streaks; spent pads keep their frames but lose their glow.",
+      criteria: [
+        "One teleport pair is placed per level from level 4 onward",
+        "Pads never spawn on random platforms or action platforms",
+        "Using either pad spends both and prevents reuse for the level",
+        "Spent pads remain legible without glow"
+      ],
+      tags: ["teleport", "set-piece", "traversal"]
+    },
+    {
+      id: "VKJ-117",
+      title: "Procedural cinematic soundtrack",
+      area: "World & Audio",
+      status: "done",
+      progress: 100,
+      points: 8,
+      priority: "P2",
+      summary: "A 24 kHz stereo procedural score with an eight-bar minor progression, detuned pads, bowed melody, felt piano, sub bass, distant bells, and heartbeat pulse through stereo hall reverb; loops seamlessly with per-level key and tempo shifts.",
+      criteria: [
+        "Score generates once per level and loops seamlessly with folded reverb tail",
+        "Key, tempo, and progression vary slightly between levels",
+        "Stereo mix keeps low end tight while pads and bells sit in a hall reverb"
+      ],
+      tags: ["audio", "music", "procedural"]
+    },
+    {
+      id: "VKJ-118",
+      title: "HTML Kanban delivery dashboard",
+      area: "Tooling",
+      status: "done",
+      progress: 100,
+      points: 3,
+      priority: "P1",
+      summary: "Self-contained HTML Kanban board tracking delivery stories across Done, In Development, Planned, and Backlog with per-card progress, acceptance criteria, area/priority/search filters, drag-and-drop moves, and reset to snapshot.",
+      criteria: [
+        "Single offline HTML file with embedded CSS and JavaScript",
+        "Shows statuses, per-card progress, column summaries, and weighted total progress",
+        "Search, area chips, priority filter, and sorting all work together",
+        "Cards can move between columns by drag/drop or status menu, persisted locally and resettable"
+      ],
+      tags: ["kanban", "dashboard", "tooling"]
+    },
+
+    // ── In Development ──────────────────────────────────────────────────────
+    {
+      id: "VKJ-201",
+      title: "Action hazard balance & tuning pass",
+      area: "Platform Actions",
+      status: "progress",
+      progress: 65,
+      points: 5,
+      priority: "P1",
+      summary: "All seven actions have been staged and live-observed (lift, slam, trap pop, orb brush, sweep, shot, geyser). FAN was tuned to stay planted while wind ramps so rising slabs cannot strand the player; cooldown and damage curves for later levels are still being tuned.",
+      criteria: [
+        "Each action hitbox, timing window, and displacement is measured live",
+        "FAN lift is safe on rising and moving platforms",
+        "Cooldown and damage curves are reviewed for levels 4–10"
+      ],
+      tags: ["tuning", "balance", "live-test"]
+    },
+    {
+      id: "VKJ-203",
+      title: "Full-route intro & readability playtest",
+      area: "Platform Actions",
+      status: "progress",
+      progress: 55,
+      points: 5,
+      priority: "P1",
+      summary: "Level-start coverage is confirmed for all seven action types (intro staging requests each kind). A full end-to-end route playthrough is underway to validate telegraph readability, spacing, and fairness as the world rises faster.",
+      criteria: [
+        "All seven actions appear on the opening route",
+        "Every hazard telegraph is readable before damage applies",
+        "No unavoidable damage or stuck spots across a complete level route"
+      ],
+      tags: ["playtest", "intro-route", "readability"]
+    },
+    {
+      id: "VKJ-202",
+      title: "OpenAL device playback verification",
+      area: "World & Audio",
+      status: "progress",
+      progress: 30,
+      points: 3,
+      priority: "P2",
+      summary: "New cue definitions (FanUpdraft, SpikeTrap, CrusherSlam) compile and route through SoundEffect and SOUND_SPECS. The current environment has no OpenAL output device, so real playback and mix balance await hardware verification.",
+      criteria: [
+        "Fan, spike, and crusher cues are audible in-game",
+        "New cues sit comfortably under music and damage sounds",
+        "No clipping or latency spikes across all seven action sounds"
+      ],
+      tags: ["audio", "openal", "verification"]
+    },
+
+    // ── Planned ────────────────────────────────────────────────────────────
+    {
+      id: "VKJ-301",
+      title: "Handcrafted action combo rooms",
+      area: "Platform Actions",
+      status: "planned",
+      progress: 0,
+      points: 5,
+      priority: "P2",
+      summary: "Design paired hazard rooms using the existing PlatformAction machinery—for example a fan lift feeding a geyser route, or crusher timing layered with an orbiter rhythm—introduced from mid-levels onward.",
+      criteria: [
+        "At least three handcrafted action rooms per mid/late level band",
+        "Combos stay readable and never require unavoidable damage",
+        "Rooms reuse existing action types without new engine primitives"
+      ],
+      tags: ["level-design", "combo-rooms", "platform-action"]
+    },
+    {
+      id: "VKJ-302",
+      title: "Telegraph contrast & reduced-motion settings",
+      area: "Platform Actions",
+      status: "planned",
+      progress: 0,
+      points: 3,
+      priority: "P2",
+      summary: "Add stronger pre-fire visual and audio contrast plus optional reduced shake/flash settings so action telegraphs stay readable for motion-sensitive players.",
+      criteria: [
+        "Each action's warning state is distinguishable without relying on hue alone",
+        "Optional setting curbs screen shake and bright flashes",
+        "Settings persist alongside existing user options"
+      ],
+      tags: ["accessibility", "telegraphs", "settings"]
+    },
+    {
+      id: "VKJ-303",
+      title: "Per-level action difficulty scaling",
+      area: "Platform Actions",
+      status: "planned",
+      progress: 0,
+      points: 3,
+      priority: "P2",
+      summary: "Scale action cooldowns, timing speeds, and damage gently by level band so early introductions stay forgiving while levels 7–10 demand tighter movement.",
+      criteria: [
+        "Levels 1–3 give longer warning windows",
+        "Higher levels shorten cycles within fair bounds",
+        "Scaling is documented alongside existing level damage scaling"
+      ],
+      tags: ["balance", "difficulty", "progression"]
+    },
+    {
+      id: "VKJ-304",
+      title: "Two additional action archetypes: pendulum & gravity well",
+      area: "Platform Actions",
+      status: "planned",
+      progress: 0,
+      points: 8,
+      priority: "P3",
+      summary: "Prototype two new PlatformAction kinds: a swinging pendulum hazard and a timed gravity-well pull that rewards route planning and pairs with existing traversal abilities.",
+      criteria: [
+        "Both archetypes have telegraph, active window, and counterplay",
+        "New visuals and sound hooks follow the existing action pipeline",
+        "Assignment odds keep all action types represented in every level"
+      ],
+      tags: ["new-action", "design", "platform-action"]
+    },
+    {
+      id: "VKJ-305",
+      title: "Scripted action + contact-push regression suite",
+      area: "Tooling",
+      status: "planned",
+      progress: 0,
+      points: 8,
+      priority: "P2",
+      summary: "Turn manual live checks into a repeatable scripted test harness covering the 26 units/s push cap, the no-overlap invariant, vertical under-separation, and each action's damage and displacement window.",
+      criteria: [
+        "Enemy push cap and touching-edge invariants are asserted automatically",
+        "All seven action lifecycle windows are exercised in a test mode",
+        "Harness is opt-in and absent from normal gameplay builds"
+      ],
+      tags: ["testing", "regression", "contact-push"]
+    },
+
+    // ── Backlog ────────────────────────────────────────────────────────────
+    {
+      id: "VKJ-401",
+      title: "Mobile touch telegraph & performance pass",
+      area: "Platform Actions",
+      status: "backlog",
+      progress: 0,
+      points: 5,
+      priority: "P3",
+      summary: "Validate all seven action visuals, particle bursts, and telegraph timings on Android hardware and add touch/readability adjustments where the smaller screen or lower performance calls for them.",
+      criteria: [
+        "All action telegraphs read clearly on landscape phone screens",
+        "Particle bursts stay within mobile frame-time budget",
+        "Touch controls do not obscure active hazard cues"
+      ],
+      tags: ["android", "mobile", "performance"]
+    },
+    {
+      id: "VKJ-402",
+      title: "Journal action codex entries",
+      area: "World & Audio",
+      status: "backlog",
+      progress: 0,
+      points: 3,
+      priority: "P3",
+      summary: "Add in-game journal entries explaining each platform action, its telegraph, and safe counterplay, unlocking as players encounter each action type.",
+      criteria: [
+        "Seven entries cover telegraph, effect, and safe response",
+        "Entries unlock on first encounter with each action",
+        "Copy fits the existing mythic journal tone"
+      ],
+      tags: ["journal", "codex", "onboarding"]
+    },
+    {
+      id: "VKJ-403",
+      title: "Kanban story sync from tests & docs",
+      area: "Tooling",
+      status: "backlog",
+      progress: 0,
+      points: 3,
+      priority: "P3",
+      summary: "Generate or sync story status and progress from a checked-in data source (tests, changelog, or CMake) instead of maintaining the embedded snapshot by hand.",
+      criteria: [
+        "Stories live in a versioned machine-readable source",
+        "Dashboard reflects updated statuses without manual HTML edits",
+        "Generator runs offline with no runtime dependencies"
+      ],
+      tags: ["kanban", "automation", "docs"]
+    }
+  ];
+
+  const BASE_BY_ID = new Map(STORIES.map(function (story) { return [story.id, story]; }));
+  const AREAS = AREA_ORDER.slice();
+
+  function loadOverrides() {
+    const map = {};
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return map;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        Object.keys(parsed).forEach(function (id) {
+          const entry = parsed[id];
+          if (!BASE_BY_ID.has(id) || !entry || typeof entry !== "object") return;
+          if (!STATUS_META.some(function (m) { return m.id === entry.status; })) return;
+          const base = BASE_BY_ID.get(id);
+          const progress = Math.max(0, Math.min(100, Number(entry.progress)));
+          if (!Number.isFinite(progress)) return;
+          if (entry.status === base.status && progress === base.progress) return;
+          map[id] = { status: entry.status, progress: Math.round(progress) };
+        });
+      }
+    } catch (err) {
+      /* localStorage unavailable (file:// privacy mode); run in-memory */
+    }
+    return map;
+  }
+
+  function saveOverrides() {
+    try {
+      if (Object.keys(overrides).length === 0) {
+        window.localStorage.removeItem(STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+      }
+    } catch (err) {
+      /* ignore storage failures */
+    }
+  }
+
+  let overrides = loadOverrides();
+
+  const state = {
+    query: "",
+    area: "all",
+    priority: "all",
+    sort: "order"
+  };
+
+  let draggedId = null;
+  let toastTimer = 0;
+
+  function effectiveStories() {
+    return STORIES.map(function (base, index) {
+      const ov = overrides[base.id];
+      return Object.assign({}, base, {
+        status: ov ? ov.status : base.status,
+        progress: ov ? ov.progress : base.progress,
+        _order: index
+      });
+    });
+  }
+
+  function statusMeta(id) {
+    return STATUS_META.find(function (m) { return m.id === id; }) || STATUS_META[0];
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(message) {
+    const el = document.getElementById("toast");
+    el.textContent = message;
+    el.classList.add("show");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () {
+      el.classList.remove("show");
+    }, 2300);
+  }
+
+  function matchesFilters(story) {
+    if (state.area !== "all" && story.area !== state.area) return false;
+    if (state.priority !== "all" && story.priority !== state.priority) return false;
+    if (!state.query) return true;
+    const needle = state.query.toLowerCase();
+    const haystack = [
+      story.id, story.title, story.area, story.priority, story.summary,
+      story.tags.join(" "), story.criteria.join(" ")
+    ].join(" ").toLowerCase();
+    return haystack.indexOf(needle) !== -1;
+  }
+
+  function sortStories(stories) {
+    const copy = stories.slice();
+    if (state.sort === "priority") {
+      copy.sort(function (a, b) {
+        return (PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]) || (a._order - b._order);
+      });
+    } else if (state.sort === "progress") {
+      copy.sort(function (a, b) {
+        return (a.progress - b.progress) || (a._order - b._order);
+      });
+    } else {
+      copy.sort(function (a, b) { return a._order - b._order; });
+    }
+    return copy;
+  }
+
+  function renderSummary(allStories) {
+    const el = document.getElementById("summary");
+    const counts = { done: 0, progress: 0, planned: 0, backlog: 0 };
+    let totalPoints = 0;
+    let earnedPoints = 0;
+    let donePoints = 0;
+    allStories.forEach(function (story) {
+      counts[story.status] += 1;
+      totalPoints += story.points;
+      earnedPoints += story.points * (story.progress / 100);
+      if (story.status === "done") donePoints += story.points;
+    });
+    const total = allStories.length;
+    const donePct = total ? Math.round((counts.done / total) * 100) : 0;
+    const activePoints = allStories
+      .filter(function (s) { return s.status === "progress"; })
+      .reduce(function (sum, s) { return sum + s.points; }, 0);
+    const upcoming = counts.planned + counts.backlog;
+    const weighted = totalPoints ? (earnedPoints / totalPoints) * 100 : 0;
+    const pointsPct = totalPoints ? Math.round((donePoints / totalPoints) * 100) : 0;
+
+    el.innerHTML =
+      '<article class="stat-card total">' +
+        '<p class="stat-label">Stories</p>' +
+        '<div class="stat-value">' + total + ' <small>tracked</small></div>' +
+        '<p class="stat-note">' + totalPoints + ' story points across 6 areas</p>' +
+      '</article>' +
+      '<article class="stat-card done">' +
+        '<p class="stat-label">Done</p>' +
+        '<div class="stat-value">' + counts.done + ' <small>' + donePct + '%</small></div>' +
+        '<p class="stat-note">' + donePoints + ' pts shipped · edges pinned &amp; verified</p>' +
+      '</article>' +
+      '<article class="stat-card progress">' +
+        '<p class="stat-label">In Development</p>' +
+        '<div class="stat-value">' + counts.progress + ' <small>active</small></div>' +
+        '<p class="stat-note">' + activePoints + ' pts in flight · live verification &amp; balance</p>' +
+      '</article>' +
+      '<article class="stat-card upcoming">' +
+        '<p class="stat-label">Upcoming</p>' +
+        '<div class="stat-value">' + upcoming + ' <small>' + counts.planned + ' planned · ' + counts.backlog + ' backlog</small></div>' +
+        '<p class="stat-note">' + (totalPoints - donePoints - activePoints) + ' pts not started</p>' +
+      '</article>' +
+      '<article class="stat-card overall">' +
+        '<div class="overall-head">' +
+          '<p class="stat-label" style="margin:0">Weighted delivery progress</p>' +
+          '<div class="pct">' + weighted.toFixed(1) + '%</div>' +
+        '</div>' +
+        '<div class="bar" role="progressbar" aria-label="Weighted delivery progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + weighted.toFixed(1) + '">' +
+          '<span style="--pct:' + weighted.toFixed(1) + '%"></span>' +
+        '</div>' +
+        '<div class="overall-foot">' +
+          '<span>' + pointsPct + '% of story points fully done</span>' +
+          '<span>' + earnedPoints.toFixed(1) + ' / ' + totalPoints + ' weighted pts</span>' +
+        '</div>' +
+      '</article>';
+  }
+
+  function renderAreaChips(allStories) {
+    const host = document.getElementById("areaChips");
+    const counts = {};
+    allStories.forEach(function (story) {
+      counts[story.area] = (counts[story.area] || 0) + 1;
+    });
+    const html = ['all'].concat(AREAS).map(function (area) {
+      const label = area === "all" ? "All areas" : area;
+      const count = area === "all" ? allStories.length : (counts[area] || 0);
+      const pressed = state.area === area ? "true" : "false";
+      return '<button type="button" class="chip" data-area="' + escapeHtml(area) + '" aria-pressed="' + pressed + '">' +
+        escapeHtml(label) + ' <span class="chip-count">' + count + '</span></button>';
+    }).join("");
+    host.innerHTML = html;
+  }
+
+  function cardHtml(story) {
+    const priorityClass = story.priority.toLowerCase();
+    const meta = statusMeta(story.status);
+    const statusOptions = STATUS_META.map(function (m) {
+      return '<option value="' + m.id + '"' + (m.id === story.status ? " selected" : "") + '>' + m.label + '</option>';
+    }).join("");
+    const criteria = story.criteria.map(function (item) {
+      return '<li>' + escapeHtml(item) + '</li>';
+    }).join("");
+    const tags = story.tags.map(function (tag) {
+      return '<span class="tag">#' + escapeHtml(tag) + '</span>';
+    }).join("");
+
+    return '<article class="card" draggable="true" data-id="' + escapeHtml(story.id) +
+      '" data-status="' + story.status + '" data-progress="' + story.progress +
+      '" aria-label="' + escapeHtml(story.id + ": " + story.title + " (" + meta.label + ", " + story.progress + "%)") + '">' +
+      '<div class="card-top">' +
+        '<span class="card-id">' + escapeHtml(story.id) + '</span>' +
+        '<span class="pill ' + priorityClass + '">' + escapeHtml(story.priority) + '</span>' +
+        '<span class="pill points">' + story.points + ' pts</span>' +
+      '</div>' +
+      '<h3 class="card-title">' + escapeHtml(story.title) + '</h3>' +
+      '<p class="card-summary">' + escapeHtml(story.summary) + '</p>' +
+      '<div class="tags">' + tags + '</div>' +
+      '<div class="progress-row"><span>Progress</span><strong>' + story.progress + '%</strong></div>' +
+      '<div class="bar" role="progressbar" aria-label="' + escapeHtml(story.id) + ' progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + story.progress + '">' +
+        '<span style="--pct:' + story.progress + '%"></span>' +
+      '</div>' +
+      '<details class="card-details">' +
+        '<summary>Acceptance criteria <span style="font-weight:500;color:var(--muted)">' + story.criteria.length + '</span></summary>' +
+        '<ul class="criteria">' + criteria + '</ul>' +
+      '</details>' +
+      '<div class="card-foot">' +
+        '<span class="area-label">' + escapeHtml(story.area) + '</span>' +
+        '<label class="sr-only" for="status-' + escapeHtml(story.id) + '">Status for ' + escapeHtml(story.id) + '</label>' +
+        '<select class="status-select" id="status-' + escapeHtml(story.id) + '" data-id="' + escapeHtml(story.id) + '" aria-label="Move ' + escapeHtml(story.id) + ' to status">' + statusOptions + '</select>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function renderBoard(allStories) {
+    const board = document.getElementById("board");
+    const filtered = allStories.filter(matchesFilters);
+    const sortable = sortStories(filtered);
+
+    let html = "";
+    STATUS_META.forEach(function (meta) {
+      const inColumnAll = allStories.filter(function (s) { return s.status === meta.id; });
+      const inColumn = sortable.filter(function (s) { return s.status === meta.id; });
+      const avg = inColumnAll.length
+        ? Math.round(inColumnAll.reduce(function (sum, s) { return sum + s.progress; }, 0) / inColumnAll.length)
+        : 0;
+      const points = inColumnAll.reduce(function (sum, s) { return sum + s.points; }, 0);
+      const shown = inColumn.length === inColumnAll.length
+        ? inColumnAll.length + (inColumnAll.length === 1 ? " story" : " stories")
+        : inColumn.length + " of " + inColumnAll.length + " shown";
+      const countBadge = inColumn.length === inColumnAll.length
+        ? String(inColumnAll.length)
+        : inColumn.length + "/" + inColumnAll.length;
+
+      html +=
+        '<section class="column" data-status="' + meta.id + '" aria-label="' + meta.label + ' column">' +
+          '<header class="column-header">' +
+            '<div class="column-title-row">' +
+              '<span class="status-dot" aria-hidden="true"></span>' +
+              '<h2 class="column-title">' + meta.label + '</h2>' +
+              '<span class="column-count" title="' + escapeHtml(shown) + '">' + countBadge + '</span>' +
+            '</div>' +
+            '<div class="column-sub">' +
+              '<span>' + escapeHtml(meta.note) + '</span>' +
+              '<strong>' + (meta.id === "done" || meta.id === "planned" || meta.id === "backlog" ? points + " pts" : avg + "% avg") + '</strong>' +
+            '</div>' +
+            '<div class="bar" role="progressbar" aria-label="' + meta.label + ' average progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + avg + '">' +
+              '<span style="--pct:' + avg + '%"></span>' +
+            '</div>' +
+          '</header>' +
+          '<div class="column-body" data-status="' + meta.id + '">' +
+            (inColumn.length
+              ? inColumn.map(cardHtml).join("")
+              : '<div class="empty-state">' + (inColumnAll.length ? "No stories in this column match the current filters." : "No stories in this column yet.") + '</div>') +
+          '</div>' +
+        '</section>';
+    });
+    board.innerHTML = html;
+
+    const metaLine = document.getElementById("boardMeta");
+    const activeFilterCount = (state.query ? 1 : 0) + (state.area !== "all" ? 1 : 0) + (state.priority !== "all" ? 1 : 0);
+    const visiblePoints = filtered.reduce(function (sum, s) { return sum + s.points; }, 0);
+    metaLine.innerHTML =
+      '<span>Showing <strong>' + filtered.length + '</strong> of <strong>' + allStories.length + '</strong> stories' +
+      (activeFilterCount ? ' · <strong>' + visiblePoints + '</strong> story points' : '') +
+      (activeFilterCount ? ' · ' + activeFilterCount + ' filter' + (activeFilterCount > 1 ? 's' : '') + ' active' : '') +
+      '</span>' +
+      '<span>Move cards by dragging or using the status menu</span>';
+
+    document.getElementById("clearFilters").hidden = activeFilterCount === 0;
+  }
+
+  function renderAll() {
+    const allStories = effectiveStories();
+    document.getElementById("snapshotCount").textContent =
+      allStories.length + " stories · offline single-file board";
+    renderSummary(allStories);
+    renderAreaChips(allStories);
+    renderBoard(allStories);
+  }
+
+  function setStatus(id, nextStatus) {
+    const base = BASE_BY_ID.get(id);
+    if (!base) return;
+    if (!STATUS_META.some(function (m) { return m.id === nextStatus; })) return;
+    const current = Object.assign({}, base, overrides[id] || {});
+    if (current.status === nextStatus) return;
+
+    let nextProgress = current.progress;
+    if (nextStatus === "done") {
+      nextProgress = 100;
+    } else if (nextStatus === "progress") {
+      nextProgress = (base.progress > 0 && base.progress < 100) ? base.progress : 50;
+    } else {
+      nextProgress = 0;
+    }
+
+    if (nextStatus === base.status && nextProgress === base.progress) {
+      delete overrides[id];
+    } else {
+      overrides[id] = { status: nextStatus, progress: nextProgress };
+    }
+    saveOverrides();
+    renderAll();
+    showToast(id + " moved to " + statusMeta(nextStatus).label + " (" + nextProgress + "%)");
+  }
+
+  function handleCardDragStart(event) {
+    const card = event.target.closest ? event.target.closest(".card") : null;
+    if (!card) return;
+    if (event.target.closest("details, select, button, a")) return;
+    draggedId = card.dataset.id;
+    card.classList.add("dragging");
+    try {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", draggedId);
+    } catch (err) { /* older browsers may restrict dataTransfer */ }
+  }
+
+  function handleCardDragEnd(event) {
+    const card = event.target.closest ? event.target.closest(".card") : null;
+    if (card) card.classList.remove("dragging");
+    document.querySelectorAll(".column-body.drag-over").forEach(function (el) {
+      el.classList.remove("drag-over");
+    });
+    draggedId = null;
+  }
+
+  function initDragAndDrop() {
+    const board = document.getElementById("board");
+
+    board.addEventListener("dragstart", handleCardDragStart);
+    board.addEventListener("dragend", handleCardDragEnd);
+
+    board.addEventListener("dragover", function (event) {
+      const body = event.target.closest ? event.target.closest(".column-body") : null;
+      if (!body) return;
+      event.preventDefault();
+      try { event.dataTransfer.dropEffect = "move"; } catch (err) {}
+      document.querySelectorAll(".column-body.drag-over").forEach(function (el) {
+        if (el !== body) el.classList.remove("drag-over");
+      });
+      body.classList.add("drag-over");
+    });
+
+    board.addEventListener("dragleave", function (event) {
+      const body = event.target.closest ? event.target.closest(".column-body") : null;
+      if (!body) return;
+      if (event.relatedTarget && body.contains(event.relatedTarget)) return;
+      body.classList.remove("drag-over");
+    });
+
+    board.addEventListener("drop", function (event) {
+      const body = event.target.closest ? event.target.closest(".column-body") : null;
+      if (!body) return;
+      event.preventDefault();
+      body.classList.remove("drag-over");
+      const id = draggedId || (event.dataTransfer ? event.dataTransfer.getData("text/plain") : "");
+      const status = body.dataset.status;
+      if (id && status) setStatus(id, status);
+      draggedId = null;
+    });
+
+    board.addEventListener("change", function (event) {
+      const select = event.target.closest ? event.target.closest(".status-select") : null;
+      if (!select) return;
+      setStatus(select.dataset.id, select.value);
+    });
+  }
+
+  function initControls() {
+    const search = document.getElementById("search");
+    const priority = document.getElementById("priorityFilter");
+    const sort = document.getElementById("sortBy");
+    const clear = document.getElementById("clearFilters");
+    const reset = document.getElementById("resetBoard");
+    const chips = document.getElementById("areaChips");
+
+    search.addEventListener("input", function () {
+      state.query = search.value.trim();
+      renderBoard(effectiveStories());
+    });
+
+    priority.addEventListener("change", function () {
+      state.priority = priority.value;
+      renderBoard(effectiveStories());
+    });
+
+    sort.addEventListener("change", function () {
+      state.sort = sort.value;
+      renderBoard(effectiveStories());
+    });
+
+    chips.addEventListener("click", function (event) {
+      const chip = event.target.closest ? event.target.closest(".chip") : null;
+      if (!chip) return;
+      state.area = chip.dataset.area || "all";
+      renderAreaChips(effectiveStories());
+      renderBoard(effectiveStories());
+    });
+
+    clear.addEventListener("click", function () {
+      state.query = "";
+      state.area = "all";
+      state.priority = "all";
+      search.value = "";
+      priority.value = "all";
+      renderAreaChips(effectiveStories());
+      renderBoard(effectiveStories());
+    });
+
+    reset.addEventListener("click", function () {
+      if (Object.keys(overrides).length === 0) {
+        showToast("Board already matches the snapshot");
+        return;
+      }
+      overrides = {};
+      saveOverrides();
+      renderAll();
+      showToast("Board restored to the 19 Dec 2026 snapshot");
+    });
+  }
+
+  initControls();
+  initDragAndDrop();
+  renderAll();
+})();
+</script>
+</body>
+</html>
